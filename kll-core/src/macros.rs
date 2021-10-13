@@ -1,0 +1,71 @@
+use heapless::spsc::Queue;
+
+use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
+
+pub struct Macro {
+    inputs: Queue<TriggerEvent, 1024>,
+    outputs: Queue<CapabilityRun, 1024>,
+}
+
+impl Macro {
+    fn new(inputs: Queue<TriggerEvent, 1024>, outputs: Queue<CapabilityRun, 1024>) -> Macro {
+        Macro { inputs, outputs }
+    }
+
+    fn process(&mut self) {
+        while let Some(input) = self.inputs.dequeue() {
+            self.outputs.enqueue(match input {
+                _ => CapabilityRun::NoOp { state: CapabilityEvent::Passthrough(input) },
+                // TriggerEvent::None => ,
+                // TriggerEvent::Switch => ,
+                // TriggerEvent::HidLed=> ,
+                // TriggerEvent::AnalogDistance=>,
+                // TriggerEvent::AnalogVelocity=>,
+                // TriggerEvent::AnalogAcceleration=>,
+                // TriggerEvent::AnalogJerk=>,
+                // TriggerEvent::Layer=>,
+                // TriggerEvent::Animation=>,
+                // TriggerEvent::Sleep=>,
+                // TriggerEvent::Resume=>,
+                // TriggerEvent::Inactive=>,
+                // TriggerEvent::Active=>,
+                // TriggerEvent::Rotation=>,
+            }).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heapless::spsc::Queue;
+
+    use crate::macros::Macro;
+    use crate::trigger::Aodo::Activate;
+    use crate::TriggerEvent;
+
+    #[test]
+    fn processing_empty_input_queue_results_in_nothing_being_added_to_the_output_queue() {
+        let mut process_queue = Macro::new(Queue::new(), Queue::new());
+        assert_eq!(process_queue.inputs.len(), 0);
+        assert_eq!(process_queue.outputs.len(), 0);
+        process_queue.process();
+        assert_eq!(process_queue.inputs.len(), 0);
+        assert_eq!(process_queue.outputs.len(), 0);
+    }
+
+    #[test]
+    fn processing_an_input_queue_adds_capability_runs_to_the_output_queue() {
+        let mut inputs = Queue::new();
+        inputs.enqueue(TriggerEvent::None).unwrap();
+        inputs.enqueue(TriggerEvent::Resume { state: Activate, last_state: 0 }).unwrap();
+
+        let mut process_queue = Macro::new(inputs, Queue::new());
+        assert_eq!(process_queue.inputs.len(), 2);
+        assert_eq!(process_queue.outputs.len(), 0);
+        process_queue.process();
+        assert_eq!(process_queue.inputs.len(), 0);
+        assert_eq!(process_queue.outputs.len(), 2);
+
+    }
+}
+
