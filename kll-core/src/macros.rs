@@ -9,13 +9,13 @@ use heapless::spsc::Queue;
 
 use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 
-pub struct Macro {
-    inputs: Queue<TriggerEvent, 1024>,
-    outputs: Queue<CapabilityRun, 1024>,
+pub struct Macro<const TSIZE: usize, const CSIZE: usize> {
+    inputs: Queue<TriggerEvent, TSIZE>,
+    outputs: Queue<CapabilityRun, CSIZE>,
 }
 
-impl Macro {
-    fn new(inputs: Queue<TriggerEvent, 1024>, outputs: Queue<CapabilityRun, 1024>) -> Macro {
+impl<const TSIZE: usize, const CSIZE: usize> Macro<TSIZE, CSIZE> {
+    fn new(inputs: Queue<TriggerEvent, TSIZE>, outputs: Queue<CapabilityRun, CSIZE>) -> Macro<TSIZE, CSIZE> {
         Macro { inputs, outputs }
     }
 
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn processing_empty_input_queue_results_in_nothing_being_added_to_the_output_queue() {
-        let mut process_queue = Macro::new(Queue::new(), Queue::new());
+        let mut process_queue: Macro<1024, 1024> = Macro::new(Queue::new(), Queue::new());
         assert_eq!(process_queue.inputs.len(), 0);
         assert_eq!(process_queue.outputs.len(), 0);
         process_queue.process();
@@ -66,13 +66,12 @@ mod tests {
         inputs.enqueue(TriggerEvent::None).unwrap();
         inputs.enqueue(TriggerEvent::Resume { state: Activate, last_state: 0 }).unwrap();
 
-        let mut process_queue = Macro::new(inputs, Queue::new());
+        let mut process_queue: Macro<5, 5> = Macro::new(inputs, Queue::new());
         assert_eq!(process_queue.inputs.len(), 2);
         assert_eq!(process_queue.outputs.len(), 0);
         process_queue.process();
         assert_eq!(process_queue.inputs.len(), 0);
         assert_eq!(process_queue.outputs.len(), 2);
-
     }
 }
 
