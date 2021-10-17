@@ -8,12 +8,12 @@
 use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 use crate::trigger::Phro;
 
-/// Converts the passed trigger event details into a `CapabilityRun::HidKeyboard` event
+/// Converts the passed `TriggerEvent` into a `CapabilityRun::HidKeyboard`
 ///
 /// # Arguments
 ///
-/// * `state`: enum for the current state of the passed key
-/// * `key`: the key the event relates to
+/// * `event`: The TriggerEvent to convert.  This should always be `TriggerEvent::Switch`,
+/// if it is anything else a CapabilityRun::NoOp will be returned
 ///
 /// returns: CapabilityRun::HidKeyboard
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {
