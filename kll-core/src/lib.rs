@@ -15,6 +15,7 @@ extern crate static_assertions;
 
 pub mod layout;
 pub mod macros;
+mod converters;
 
 pub mod hid {
     #[derive(Copy, Clone, Debug, PartialEq, defmt::Format)]
