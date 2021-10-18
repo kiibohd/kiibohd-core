@@ -52,7 +52,13 @@ mod tests {
     fn processing_an_input_queue_adds_capability_runs_to_the_output_queue() {
         let mut inputs = Queue::new();
         inputs.enqueue(TriggerEvent::None).unwrap();
-        inputs.enqueue(TriggerEvent::Switch { state: Phro::Hold, index: 0, last_state: 0 }).unwrap();
+        inputs
+            .enqueue(TriggerEvent::Switch {
+                state: Phro::Hold,
+                index: 0,
+                last_state: 0,
+            })
+            .unwrap();
 
         let mut process_queue: Macro<5, 5> = Macro::new(inputs, Queue::new());
         assert_eq!(process_queue.inputs.len(), 2);
@@ -65,15 +71,22 @@ mod tests {
     #[test]
     fn check_processing_events_converts_to_the_expected_output() {
         let mut inputs = Queue::new();
-        inputs.enqueue(TriggerEvent::Switch {
-            state: Phro::Press,
-            index: Keyboard::Z.into(),
-            last_state: 0,
-        }).unwrap();
+        inputs
+            .enqueue(TriggerEvent::Switch {
+                state: Phro::Press,
+                index: Keyboard::Z.into(),
+                last_state: 0,
+            })
+            .unwrap();
 
         let mut process_queue: Macro<5, 5> = Macro::new(inputs, Queue::new());
         process_queue.process();
-        assert_eq!(process_queue.outputs.dequeue().unwrap(),
-                   CapabilityRun::HidKeyboard { state: CapabilityEvent::Initial, id: Keyboard::Z });
+        assert_eq!(
+            process_queue.outputs.dequeue().unwrap(),
+            CapabilityRun::HidKeyboard {
+                state: CapabilityEvent::Initial,
+                id: Keyboard::Z
+            }
+        );
     }
 }

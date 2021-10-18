@@ -5,8 +5,8 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
-use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 use crate::trigger::Phro;
+use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 
 /// Converts the passed `TriggerEvent` into a `CapabilityRun::HidKeyboard`
 ///
@@ -38,79 +38,104 @@ pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {
             },
             _ => {
                 log::warn!("Unexpected state {:?}", state);
-                CapabilityRun::NoOp { state: CapabilityEvent::None }
+                CapabilityRun::NoOp {
+                    state: CapabilityEvent::None,
+                }
             }
         }
     } else {
         log::error!("Unexpected event {:?}", event);
-        CapabilityRun::NoOp { state: CapabilityEvent::None }
+        CapabilityRun::NoOp {
+            state: CapabilityEvent::None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use kll_hid::Keyboard;
-    use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
     use crate::converters::switch::convert;
     use crate::trigger::{Aodo, Phro};
+    use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
+    use kll_hid::Keyboard;
 
     #[test]
     fn convert_press_returns_an_initial_capability_event() {
-        let a = TriggerEvent::Switch { state: Phro::Press, index: Keyboard::A.into(), last_state: 0 };
-        check_switch_results(
-            convert(a),
-            CapabilityEvent::Initial,
-            Keyboard::A,
-        );
+        let a = TriggerEvent::Switch {
+            state: Phro::Press,
+            index: Keyboard::A.into(),
+            last_state: 0,
+        };
+        check_switch_results(convert(a), CapabilityEvent::Initial, Keyboard::A);
     }
 
     #[test]
     fn convert_hold_returns_an_any_event() {
-        let a = TriggerEvent::Switch { state: Phro::Hold, index: Keyboard::A.into(), last_state: 0 };
-        check_switch_results(
-            convert(a),
-            CapabilityEvent::Any,
-            Keyboard::A,
-        );
+        let a = TriggerEvent::Switch {
+            state: Phro::Hold,
+            index: Keyboard::A.into(),
+            last_state: 0,
+        };
+        check_switch_results(convert(a), CapabilityEvent::Any, Keyboard::A);
     }
 
     #[test]
     fn convert_release_returns_a_last_capability_event() {
-        let a = TriggerEvent::Switch { state: Phro::Release, index: Keyboard::A.into(), last_state: 0 };
-        check_switch_results(
-            convert(a),
-            CapabilityEvent::Last,
-            Keyboard::A,
-        );
+        let a = TriggerEvent::Switch {
+            state: Phro::Release,
+            index: Keyboard::A.into(),
+            last_state: 0,
+        };
+        check_switch_results(convert(a), CapabilityEvent::Last, Keyboard::A);
     }
 
     #[test]
     fn convert_off_returns_a_none_capability_event() {
-        let a = TriggerEvent::Switch { state: Phro::Off, index: Keyboard::A.into(), last_state: 0 };
-        check_switch_results(
-            convert(a),
-            CapabilityEvent::None,
-            Keyboard::A,
-        );
+        let a = TriggerEvent::Switch {
+            state: Phro::Off,
+            index: Keyboard::A.into(),
+            last_state: 0,
+        };
+        check_switch_results(convert(a), CapabilityEvent::None, Keyboard::A);
     }
 
     #[test]
     fn convert_unexpected_state_type_returns_noop() {
-        let a = TriggerEvent::Switch { state: Phro::Passthrough, index: Keyboard::A.into(), last_state: 0 };
+        let a = TriggerEvent::Switch {
+            state: Phro::Passthrough,
+            index: Keyboard::A.into(),
+            last_state: 0,
+        };
         let result = convert(a);
 
-        assert_eq!(result, CapabilityRun::NoOp { state: CapabilityEvent::None })
+        assert_eq!(
+            result,
+            CapabilityRun::NoOp {
+                state: CapabilityEvent::None
+            }
+        )
     }
 
     #[test]
     fn convert_unexpected_trigger_event_type_returns_noop() {
-        let a = TriggerEvent::Sleep { state: Aodo::Activate, last_state: 0 };
+        let a = TriggerEvent::Sleep {
+            state: Aodo::Activate,
+            last_state: 0,
+        };
         let result = convert(a);
 
-        assert_eq!(result, CapabilityRun::NoOp { state: CapabilityEvent::None })
+        assert_eq!(
+            result,
+            CapabilityRun::NoOp {
+                state: CapabilityEvent::None
+            }
+        )
     }
 
-    fn check_switch_results(event: CapabilityRun, expected_event: CapabilityEvent, expected_key: Keyboard) {
+    fn check_switch_results(
+        event: CapabilityRun,
+        expected_event: CapabilityEvent,
+        expected_key: Keyboard,
+    ) {
         if let CapabilityRun::HidKeyboard { state, id } = event {
             assert_eq!(state, expected_event);
             assert_eq!(id, expected_key);
