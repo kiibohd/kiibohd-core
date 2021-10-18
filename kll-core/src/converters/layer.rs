@@ -2,7 +2,15 @@ use crate::layer::State;
 use crate::trigger::LayerState;
 use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 
-pub(crate) fn convert(event: TriggerEvent) -> CapabilityRun {
+/// Converts the passed `TriggerEvent` into a `CapabilityRun::LayerState`
+///
+/// # Arguments
+///
+/// * `event`: The TriggerEvent to convert.  This should always be `TriggerEvent::Layer`,
+/// if it is anything else a CapabilityRun::NoOp will be returned
+///
+/// returns: CapabilityRun::LayerState
+pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {
     if let TriggerEvent::Layer { state, layer, .. } = event {
         match state {
             LayerState::ShiftActivate => CapabilityRun::LayerState {
