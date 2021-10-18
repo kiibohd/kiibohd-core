@@ -15,11 +15,14 @@ pub struct Macro<const TSIZE: usize, const CSIZE: usize> {
 }
 
 impl<const TSIZE: usize, const CSIZE: usize> Macro<TSIZE, CSIZE> {
-    fn new(inputs: Queue<TriggerEvent, TSIZE>, outputs: Queue<CapabilityRun, CSIZE>) -> Macro<TSIZE, CSIZE> {
+    pub fn new(
+        inputs: Queue<TriggerEvent, TSIZE>,
+        outputs: Queue<CapabilityRun, CSIZE>,
+    ) -> Macro<TSIZE, CSIZE> {
         Macro { inputs, outputs }
     }
 
-    fn process(&mut self) {
+    pub fn process(&mut self) {
         while let Some(input) = self.inputs.dequeue() {
             self.outputs.enqueue(input.into()).unwrap();
         }
@@ -74,4 +77,3 @@ mod tests {
                    CapabilityRun::HidKeyboard { state: CapabilityEvent::Initial, id: Keyboard::Z });
     }
 }
-
