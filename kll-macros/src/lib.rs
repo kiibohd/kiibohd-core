@@ -234,6 +234,7 @@ pub fn result_guide(input: TokenStream) -> TokenStream {
                                             }
                                             "HidKeyboard"
                                             | "HidProtocol"
+                                            | "HidLed"
                                             | "HidSystemControl"
                                             | "LayerRotate"
                                             | "PixelAnimationControl"
