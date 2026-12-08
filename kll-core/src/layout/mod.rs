@@ -211,7 +211,7 @@ impl<
     pub fn set_layer(&mut self, layer: u8, state: layer::State) -> TriggerEvent {
         // Make sure the layer is valid
         assert!(
-            layer as usize >= self.layer.len(),
+            (layer as usize) < self.layer.len(),
             "Invalid layer set: {} {:?}",
             layer,
             state,
@@ -220,24 +220,23 @@ impl<
         // Cannot set layer 0
         assert!(layer != 0, "Cannot change layer 0 state");
 
-        // Check to see if the layer is already in the stack, add it if not
-        let layer_in_stack = self.is_layer_in_stack(layer);
-        if !layer_in_stack {
+        let prev_state = self.layer[layer as usize].state;
+        let entry = &mut self.layer[layer as usize];
+        if state == layer::State::Off {
+            entry.state = layer::State::Off;
+        } else if entry.state.is_set(state) {
+            entry.state.remove(state);
+        } else {
+            entry.state.add(state);
+        }
+        let cur_state = entry.state;
+        if !prev_state.active() && !cur_state.active() {
+            return TriggerEvent::None;
+        }
+
+        if !self.is_layer_in_stack(layer) {
             self.layer_stack.push(layer).unwrap();
         }
-
-        // Store previous state for event generation
-        let prev_state = self.layer[layer as usize].state;
-
-        // Set the layer if not already enabled
-        if !self.layer[layer as usize].state.is_set(state) {
-            self.layer[layer as usize].state.add(state);
-        } else {
-            self.layer[layer as usize].state.remove(state);
-        }
-
-        // Current state
-        let cur_state = self.layer[layer as usize].state;
 
         // Determine Aodo state
         let activity_state = trigger::Aodo::from_state(prev_state.active(), cur_state.active());
@@ -265,7 +264,12 @@ impl<
         }
 
         // Build layer trigger event
-        let state = trigger::LayerState::from_layer(cur_state, activity_state);
+        let event_state = if cur_state.active() {
+            cur_state
+        } else {
+            prev_state
+        };
+        let state = trigger::LayerState::from_layer(event_state, activity_state);
 
         // Send signal for layer state change
         TriggerEvent::Layer {
@@ -280,16 +284,22 @@ impl<
         &self,
         ttype: u8,
         index: u16,
+        base_only: bool,
     ) -> Option<(u8, heapless::Vec<(u16, u16), LSIZE>)> {
-        // Start from the top of the stack
-        for (layer, state) in self.layer.iter().rev().enumerate() {
-            let layer = layer as u8;
-            // Check if effective state is valid
-            if state.state.effective() {
+        // The most recently activated layer has priority. Layer events always
+        // use the base map, matching the C controller's Layer_layerLookup.
+        let active = self
+            .layer_stack
+            .iter()
+            .rev()
+            .copied()
+            .filter(|_| !base_only)
+            .chain(core::iter::once(0));
+        for layer in active {
+            if self.layer[layer as usize].state.effective() {
                 let guides = self
                     .layer_lookup
                     .lookup_guides::<LSIZE>((layer, ttype, index));
-                // If guides were found, we can stop here
                 if !guides.is_empty() {
                     return Some((layer, guides));
                 }
@@ -329,7 +339,11 @@ impl<
 
                 Some((*layer, guides))
             }
-            _ => self.layer_lookup_search::<LSIZE>(cache_lookup.0, cache_lookup.1),
+            _ => self.layer_lookup_search::<LSIZE>(
+                cache_lookup.0,
+                cache_lookup.1,
+                matches!(event, TriggerEvent::Layer { .. }),
+            ),
         };
         trace!("layer_guides: {:?}", layer_guides);
 
@@ -338,8 +352,8 @@ impl<
             self.layer_stack_cache.remove(&cache_lookup);
 
         // Otherwise update/insert the key if we don't have one already
-        } else if cache_hit.is_none() && layer_guides.is_some() {
-            let layer = layer_guides.as_ref().unwrap().0;
+        } else if let Some((layer, _)) = &layer_guides {
+            let layer = *layer;
             // Build cache key by looking up identified layer state
             // The layer state is needed so we can remember what to do if the layer is deactivated
             // during the middle of an action
@@ -351,9 +365,11 @@ impl<
                 },
             );
 
-            self.layer_stack_cache
-                .insert(cache_lookup, cache_key)
-                .unwrap();
+            if cache_hit.is_none() || capability_state == CapabilityEvent::Initial {
+                self.layer_stack_cache
+                    .insert(cache_lookup, cache_key)
+                    .unwrap();
+            }
         }
 
         layer_guides

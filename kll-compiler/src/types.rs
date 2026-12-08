@@ -846,25 +846,38 @@ impl<'a> Action<'a> {
         let layout = layouts.get_layout("base/base.json");
         match &self.result {
             ResultType::Output(key) => {
-                let id = match key.value(&layout) {
-                    Some(id) => id,
-                    None => {
-                        panic!("{:?} doesn't match a USB HID key.", key);
-                    }
+                use kll_core::{kll_hid, Capability};
+                let state = self.state.as_ref().unwrap().states[0]
+                    .kind
+                    .capability_state();
+                let usage = || {
+                    key.value(&layout)
+                        .and_then(|usage| u16::try_from(usage).ok())
+                        .unwrap_or_else(|| panic!("{key:?} is not a USB HID usage"))
                 };
+                let loop_condition_index = 0;
                 match key {
-                    Key::Usb(_value) => {
-                        kll_core::Capability::HidKeyboard {
-                            state: self.state.as_ref().unwrap().states[0]
-                                .kind
-                                .capability_state(),
-                            loop_condition_index: 0, // TODO
-                            id: kll_core::kll_hid::Keyboard::from(id as u16),
-                        }
-                    }
-                    _ => kll_core::Capability::NoOp {
+                    Key::Usb(_) | Key::Char(_) => Capability::HidKeyboard {
+                        state,
+                        loop_condition_index,
+                        id: kll_hid::Keyboard::from_usage(usage())
+                            .unwrap_or_else(|| panic!("{key:?} is not a defined keyboard usage")),
+                    },
+                    Key::Consumer(_) => Capability::HidConsumerControl {
+                        state,
+                        loop_condition_index,
+                        id: kll_hid::ConsumerControl::from_usage(usage())
+                            .unwrap_or_else(|| panic!("{key:?} is not a defined consumer usage")),
+                    },
+                    Key::System(_) => Capability::HidSystemControl {
+                        state,
+                        loop_condition_index,
+                        id: kll_hid::SystemControl::from_usage(usage())
+                            .unwrap_or_else(|| panic!("{key:?} is not a defined system usage")),
+                    },
+                    _ => Capability::NoOp {
                         state: kll_core::CapabilityState::None,
-                        loop_condition_index: 0,
+                        loop_condition_index,
                     },
                 }
             }

@@ -553,3 +553,35 @@ fn increase_decrease_flip() {
     info!("Lower value (pass): {} end", val);
 }
 */
+
+#[test]
+fn test_mode_diagnoses_adc_faults_and_preserves_sensor_configuration() {
+    static TEST_ENTRY: lookup::Entry = lookup::Entry {
+        min_ok_value: 10,
+        ..lookup::SILO_ATSAM4S_LC605_GAIN_2X
+    };
+    let entry = &TEST_ENTRY;
+    let mode = SensorMode::Test(entry);
+    let mut sensor = SenseData::new(mode, ACTIVATION, DEACTIVATION);
+    for (reading, status) in [
+        (0, CalibrationStatus::SensorMissing),
+        (entry.max_ok_value + 1, CalibrationStatus::SensorBroken),
+        (entry.min_ok_value - 1, CalibrationStatus::MagnetWrongPole),
+        (entry.min_ok_value, CalibrationStatus::SensorLow),
+        (entry.min_idle_value, CalibrationStatus::NotReady),
+    ] {
+        sensor.data.value = reading;
+        assert_eq!(sensor.cal.detailed_calibration(&sensor), status);
+    }
+    assert_eq!(sensor.mode(), mode);
+    assert_eq!(sensor.calibration(), CalibrationStatus::NotReady);
+    assert!(sensor.analysis().is_none());
+    assert_eq!(sensor.raw_offset(), 0);
+    assert_eq!(sensor.data().value(), entry.min_idle_value);
+    sensor.update_activation(60, 35);
+    assert_eq!((sensor.activation(), sensor.deactivation()), (60, 35));
+    let empty = Sensors::<0>::new(mode, 60, 35).unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(empty.len(), 0);
+    assert!(matches!(empty.mode(), Err(SensorError::NoSensors)));
+}

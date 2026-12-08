@@ -7,6 +7,8 @@
 
 #![no_std]
 
+use num_enum::{FromPrimitive, TryFromPrimitive};
+
 /// HID Locales
 /// Locales defined by the USB HID Spec v1.11
 /// <http://www.usb.org/developers/hidpage/HID1_11.pdf> (6.2.1) HID Descriptor
@@ -58,7 +60,7 @@ pub enum Locale {
 /// 0xA5 to 0xAF are reserved
 /// 0xDE to 0xDF are reserved
 /// 0xE8 to 0xFF are reserved
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, TryFromPrimitive)]
 #[repr(u8)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Keyboard {
@@ -285,11 +287,19 @@ pub enum Keyboard {
     RightGUI = 0xE7,
 }
 
-/// Conversion from u16 indexes to Keyboard enum
-/// # Safety
+impl Keyboard {
+    /// Returns the defined HID usage for this numeric code.
+    pub fn from_usage(usage: u16) -> Option<Self> {
+        u8::try_from(usage)
+            .ok()
+            .and_then(|usage| Self::try_from(usage).ok())
+    }
+}
+
+/// Converts a USB keyboard usage, using NoEvent for unassigned usages.
 impl From<u16> for Keyboard {
     fn from(index: u16) -> Keyboard {
-        unsafe { core::mem::transmute(index as u8) }
+        Self::from_usage(index).unwrap_or(Self::NoEvent)
     }
 }
 
@@ -298,14 +308,6 @@ impl From<u16> for Keyboard {
 impl From<Keyboard> for u16 {
     fn from(index: Keyboard) -> u16 {
         index as u16
-    }
-}
-
-/// Conversion from u8 indexes to LedIndicator enum
-/// # Safety
-impl From<u8> for LedIndicator {
-    fn from(index: u8) -> LedIndicator {
-        unsafe { core::mem::transmute(index) }
     }
 }
 
@@ -319,10 +321,11 @@ impl From<LedIndicator> for u8 {
 
 /// HID LED Indicators
 /// List of LED codes - USB HID 1.12v2 pg 61
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, FromPrimitive)]
 #[repr(u8)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum LedIndicator {
+    #[num_enum(default)]
     Undefined = 0x00,
     NumLock = 0x01,
     CapsLock = 0x02,
@@ -393,7 +396,7 @@ pub enum LedIndicator {
 /// 0x94 - 0x9F Reserved
 /// 0xA9 - 0xAF Reserved
 /// 0xB8 - 0xFFFF Reserved
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, TryFromPrimitive)]
 #[repr(u8)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum SystemControl {
@@ -443,6 +446,15 @@ pub enum SystemControl {
     DisplayLCDAutoscale = 0xB7,
 }
 
+impl SystemControl {
+    /// Returns the defined HID usage for this numeric code.
+    pub fn from_usage(usage: u16) -> Option<Self> {
+        u8::try_from(usage)
+            .ok()
+            .and_then(|usage| Self::try_from(usage).ok())
+    }
+}
+
 /// HID Consumer Controls
 /// List of Consumer Codes - USB HID 1.12v2
 /// NKRO HID Supports 0x020 - 0x29C
@@ -461,7 +473,7 @@ pub enum SystemControl {
 /// Application Launch Buttons pg 79
 /// Generic GUI Application Controls pg 82
 /// TODO: Where does 0x29D come from?
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, TryFromPrimitive)]
 #[repr(u16)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ConsumerControl {
@@ -823,4 +835,11 @@ pub enum ConsumerControl {
     DistributeHorizontally = 0x29B,
     DistributeVertically = 0x29C,
     NextKeyboardLayoutSel = 0x29D,
+}
+
+impl ConsumerControl {
+    /// Returns the defined HID usage for this numeric code.
+    pub fn from_usage(usage: u16) -> Option<Self> {
+        Self::try_from(usage).ok()
+    }
 }

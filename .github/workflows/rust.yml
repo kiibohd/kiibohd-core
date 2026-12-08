@@ -24,7 +24,7 @@ jobs:
       - run: cargo udeps --locked --workspace --all-targets
       - run: cargo check --locked --workspace --target thumbv7em-none-eabi
       - run: cargo check --manifest-path kiibohd-core-ffi/Cargo.toml --features lib --target thumbv7em-none-eabi
-      - run: cargo llvm-cov --locked --workspace --lib
+      - run: cargo llvm-cov --locked --workspace --lib --fail-under-lines 76
       - run: cargo doc --locked --workspace
         env:
           RUSTDOCFLAGS: -Dwarnings

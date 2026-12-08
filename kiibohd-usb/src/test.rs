@@ -131,3 +131,140 @@ fn test_mouse_descriptor() {
     //libc_print::libc_println!("Mouse: {:02X?}", MouseReport::desc());
     assert_eq!(MouseReport::desc(), expected);
 }
+
+#[cfg(feature = "mouse")]
+mod reports {
+    use crate::{CtrlState, HidInterface, KeyState, LedState, MouseState};
+    use heapless::spsc::Queue;
+    use usb_device::{
+        bus::{PollResult, UsbBus, UsbBusAllocator},
+        device::{UsbDeviceBuilder, UsbVidPid},
+        endpoint::{EndpointAddress, EndpointType},
+        UsbDirection, UsbError,
+    };
+    use usbd_hid::hid_class::{HidCountryCode, HidProtocolMode, ProtocolModeConfig};
+
+    #[derive(Default)]
+    struct Bus {
+        next: usize,
+    }
+
+    impl UsbBus for Bus {
+        fn alloc_ep(
+            &mut self,
+            direction: UsbDirection,
+            address: Option<EndpointAddress>,
+            _: EndpointType,
+            _: u16,
+            _: u8,
+        ) -> usb_device::Result<EndpointAddress> {
+            Ok(address.unwrap_or_else(|| {
+                self.next += 1;
+                EndpointAddress::from_parts(self.next, direction)
+            }))
+        }
+
+        fn enable(&mut self) {}
+        fn reset(&self) {}
+        fn set_device_address(&self, _: u8) {}
+        fn write(&self, _: EndpointAddress, bytes: &[u8]) -> usb_device::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn read(&self, _: EndpointAddress, _: &mut [u8]) -> usb_device::Result<usize> {
+            Err(UsbError::WouldBlock)
+        }
+        fn set_stalled(&self, _: EndpointAddress, _: bool) {}
+        fn is_stalled(&self, _: EndpointAddress) -> bool {
+            false
+        }
+        fn suspend(&self) {}
+        fn resume(&self) {}
+        fn poll(&self) -> PollResult {
+            PollResult::None
+        }
+    }
+
+    #[test]
+    fn queues_update_legacy_boot_nkro_mouse_and_control_reports() {
+        let alloc = UsbBusAllocator::new(Bus::default());
+        let mut keys = Queue::<_, 12>::new();
+        let mut leds = Queue::<_, 3>::new();
+        let mut mouse = Queue::<_, 8>::new();
+        let mut ctrl = Queue::<_, 8>::new();
+        let (mut keys, keys_rx) = keys.split();
+        let (leds_tx, mut leds) = leds.split();
+        let (mut mouse, mouse_rx) = mouse.split();
+        let (mut ctrl, ctrl_rx) = ctrl.split();
+        let mut hid = HidInterface::new(
+            &alloc,
+            HidCountryCode::NotSupported,
+            keys_rx,
+            leds_tx,
+            mouse_rx,
+            ctrl_rx,
+        );
+        let _device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0x308f, 0x0013)).build();
+        for key in [0xe1, 4, 5, 6, 7, 8, 9, 10, 0xff, 4] {
+            keys.enqueue(KeyState::Press(key)).unwrap();
+        }
+        for event in [
+            MouseState::Press(2),
+            MouseState::Press(9),
+            MouseState::Position { x: -50, y: 63 },
+            MouseState::VertWheel(1),
+            MouseState::HorzWheel(-2),
+        ] {
+            mouse.enqueue(event).unwrap();
+        }
+        ctrl.enqueue(CtrlState::ConsumerCtrlPress(0xe9)).unwrap();
+        ctrl.enqueue(CtrlState::SystemCtrlPress(0x82)).unwrap();
+        assert!(hid.update());
+        let keys_6kro = hid.kbd_6kro_report.keycodes;
+        let ctrl_consumer = hid.ctrl_report.consumer_ctrl;
+        assert_eq!(keys_6kro, [4, 5, 6, 7, 8, 9]);
+        assert_eq!(hid.kbd_6kro_report.modifier, 2);
+        assert_eq!(hid.kbd_nkro_report.keybitmap[1] & 0x02, 2);
+        assert_eq!(ctrl_consumer, 0xe9);
+        assert_eq!(hid.ctrl_report.system_ctrl, 0x82);
+        let position = (hid.mouse_report.x, hid.mouse_report.y);
+        assert_eq!(position, (-50, 63));
+        assert_eq!(hid.mouse_report.buttons, 2);
+        assert_eq!(hid.mouse_report.vert_wheel, 1);
+        assert_eq!(hid.mouse_report.horz_wheel, -2);
+
+        hid.set_kbd_protocol_mode(HidProtocolMode::Boot, ProtocolModeConfig::ForceBoot);
+        hid.push().unwrap();
+        assert!(!hid.update());
+        let position = (hid.mouse_report.x, hid.mouse_report.y);
+        assert_eq!(position, (0, 0));
+
+        keys.enqueue(KeyState::Release(0xe1)).unwrap();
+        keys.enqueue(KeyState::Release(4)).unwrap();
+        mouse.enqueue(MouseState::Release(2)).unwrap();
+        ctrl.enqueue(CtrlState::ConsumerCtrlRelease(0xe9)).unwrap();
+        ctrl.enqueue(CtrlState::SystemCtrlRelease(0x82)).unwrap();
+        hid.update();
+        assert_eq!(hid.kbd_6kro_report.modifier, 0);
+        let keys_6kro = hid.kbd_6kro_report.keycodes;
+        assert_eq!(keys_6kro, [5, 6, 7, 8, 9, 0]);
+        assert_eq!(hid.mouse_report.buttons, 0);
+        keys.enqueue(KeyState::Clear).unwrap();
+        mouse.enqueue(MouseState::Clear).unwrap();
+        ctrl.enqueue(CtrlState::Clear).unwrap();
+        hid.update();
+        assert_eq!(hid.kbd_nkro_report.keybitmap, [0; 29]);
+
+        hid.kbd_led_pending = 0b10101;
+        hid.queue_led_changes();
+        assert_eq!(leds.dequeue(), Some(LedState::Activate(1)));
+        assert_eq!(leds.dequeue(), Some(LedState::Activate(3)));
+        hid.pull();
+        assert_eq!(leds.dequeue(), Some(LedState::Activate(5)));
+        hid.kbd_led_pending = 0;
+        hid.queue_led_changes();
+        assert_eq!(leds.dequeue(), Some(LedState::Deactivate(1)));
+        assert_eq!(leds.dequeue(), Some(LedState::Deactivate(3)));
+        hid.pull();
+        assert_eq!(leds.dequeue(), Some(LedState::Deactivate(5)));
+    }
+}

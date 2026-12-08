@@ -1431,4 +1431,157 @@ mod tests {
         driver.rx_function(&[]).unwrap();
         assert_eq!(driver.tx_function(&mut tx), Err(IssiError::FuncQueueEmpty));
     }
+
+    #[derive(Default)]
+    struct MockSpi {
+        bytes: heapless::Vec<u8, 2048>,
+        transactions: usize,
+        read_calls: usize,
+        fail_send: bool,
+        fail_read: bool,
+        wait_send: bool,
+        wait_read: bool,
+    }
+
+    impl spi::FullDuplex<u8> for MockSpi {
+        type Error = ();
+
+        fn read(&mut self) -> nb::Result<u8, Self::Error> {
+            if core::mem::take(&mut self.wait_read) {
+                return Err(nb::Error::WouldBlock);
+            }
+            if self.fail_read {
+                return Err(nb::Error::Other(()));
+            }
+            self.read_calls += 1;
+            Ok(self.read_calls as u8)
+        }
+
+        fn send(&mut self, byte: u8) -> nb::Result<(), Self::Error> {
+            if core::mem::take(&mut self.wait_send) {
+                return Err(nb::Error::WouldBlock);
+            }
+            if self.fail_send {
+                return Err(nb::Error::Other(()));
+            }
+            self.bytes.push(byte).map_err(|_| nb::Error::Other(()))
+        }
+    }
+
+    impl MockSpi {
+        fn close(&mut self) {
+            self.transactions += 1;
+        }
+    }
+
+    #[test]
+    fn blocking_spi_programs_registers_and_propagates_bus_errors() {
+        let driver = Is31fl3743b::<u8>::new(88, true);
+        let mut spi = MockSpi {
+            wait_read: true,
+            wait_send: true,
+            ..MockSpi::default()
+        };
+        driver.reset(&mut spi, MockSpi::close, true).unwrap();
+        assert_eq!(&spi.bytes[..6], &[0x52, 0x2f, 0xae, 0x52, 0x01, 88]);
+        assert_eq!(&spi.bytes[12..18], &[0x52, 0x25, 0x80, 0x52, 0x00, 0x09]);
+        assert_eq!(spi.transactions, 6);
+
+        spi.bytes.clear();
+        driver.reset(&mut spi, MockSpi::close, false).unwrap();
+        assert_eq!(&spi.bytes[12..15], &[0x52, 0x25, 0xc0]);
+        spi.bytes.clear();
+        driver.pwm(&mut spi, MockSpi::close, 1, &[3, 5]).unwrap();
+        driver.scaling(&mut spi, MockSpi::close, 6, &[7]).unwrap();
+        driver
+            .global_brightness(&mut spi, MockSpi::close, 10)
+            .unwrap();
+        assert_eq!(&spi.bytes[..], &[0x50, 1, 3, 5, 0x51, 6, 7, 0x52, 1, 10]);
+
+        for (open, value) in [(true, 0x0b), (false, 0x0d)] {
+            spi = MockSpi::default();
+            if open {
+                driver.open_detect_setup(&mut spi, MockSpi::close).unwrap();
+            } else {
+                driver.short_detect_setup(&mut spi, MockSpi::close).unwrap();
+            }
+            assert_eq!(&spi.bytes[..6], &[0x52, 0, 9, 0x50, 1, 0xff]);
+            assert_eq!(&spi.bytes[spi.bytes.len() - 3..], &[0x52, 0, value]);
+            assert_eq!(spi.transactions, 2 * ISSI_PAGE_LEN + 4);
+
+            spi = MockSpi::default();
+            let status = driver.detect_finalize(&mut spi, MockSpi::close).unwrap();
+            assert_eq!(&spi.bytes[..2], &[0xd2, 0x03]);
+            assert_eq!(status[0], 3);
+            assert_eq!(status[ISSI_OPEN_REG_LEN - 1], ISSI_OPEN_REG_LEN as u8 + 2);
+            assert_eq!(spi.transactions, 1);
+        }
+
+        spi.fail_read = true;
+        assert_eq!(
+            driver.global_brightness(&mut spi, MockSpi::close, 11),
+            Err(IssiError::SpiError)
+        );
+        spi.fail_send = true;
+        assert_eq!(
+            driver.pwm(&mut spi, MockSpi::close, 1, &[3]),
+            Err(IssiError::SpiError)
+        );
+    }
+
+    #[test]
+    fn dma_applies_brightness_shutdown_and_short_diagnostics() {
+        let mut driver = Is31fl3743bAtsam4Dma::<1, 5>::new([0], 128, true);
+        let mut tx = [0; 256];
+        let mut next_write = |driver: &mut Is31fl3743bAtsam4Dma<1, 5>, register, expected| {
+            assert_eq!(driver.tx_function(&mut tx), Ok((0, 3)));
+            assert_eq!(atsam4_var_data(tx[1]).0, register);
+            assert_eq!(atsam4_var_data(tx[2]).0, expected);
+            driver.rx_function(&[]).unwrap();
+        };
+
+        assert_eq!(driver.brightness_increase(150), Ok(255));
+        next_write(&mut driver, 1, 255);
+        assert_eq!(driver.brightness_decrease(255), Ok(0));
+        next_write(&mut driver, 1, 0);
+        assert_eq!(driver.brightness_reset(), Ok(128));
+        next_write(&mut driver, 1, 128);
+        assert_eq!(driver.brightness(), 128);
+        driver.disable().unwrap();
+        next_write(&mut driver, 0, 8);
+        assert!(!driver.enabled());
+        driver.enable().unwrap();
+        next_write(&mut driver, 0, 9);
+        assert_eq!(driver.toggle(), Ok(false));
+        next_write(&mut driver, 0, 8);
+
+        driver.short_circuit_detect_setup().unwrap();
+        for _ in 0..3 {
+            driver.tx_function(&mut tx).unwrap();
+            driver.rx_function(&[]).unwrap();
+        }
+        driver.short_circuit_detect_read().unwrap();
+        assert_eq!(driver.tx_function(&mut tx), Ok((34, 34)));
+        let mut rx = [0; 34];
+        rx[2] = 0x08;
+        driver.rx_function(&rx).unwrap();
+        assert_eq!(driver.short_circuit_raw().unwrap()[0][0], 0x08);
+        assert_eq!(driver.short_circuit_lookup(0, 3), Ok(true));
+        driver.tx_function(&mut tx).unwrap();
+        driver.rx_function(&[]).unwrap();
+        assert_eq!(driver.rx_function(&[]), Err(IssiError::FuncQueueEmpty));
+
+        for _ in 0..4 {
+            driver.reset().unwrap();
+        }
+        assert_eq!(
+            driver.short_circuit_detect_setup(),
+            Err(IssiError::FuncQueueFull)
+        );
+        assert_eq!(
+            driver.short_circuit_detect_read(),
+            Err(IssiError::FuncQueueFull)
+        );
+        assert_eq!(driver.short_circuit_lookup(0, 3), Ok(true));
+    }
 }

@@ -108,7 +108,7 @@ pub struct Matrix<
     /// Strobe GPIOs (columns)
     cols: [C; CSIZE],
     /// Sense GPIOs (rows)
-    rows: [R; RSIZE],
+    rows: [Option<R>; RSIZE],
     /// Current GPIO column being strobed
     cur_strobe: usize,
     /// Recorded state of the entire matrix
@@ -134,7 +134,7 @@ impl<
         let state_matrix = [KeyState::<CSIZE, SCAN_PERIOD_US, DEBOUNCE_US, IDLE_MS>::new(); MSIZE];
         let mut res = Self {
             cols,
-            rows,
+            rows: rows.map(Some),
             cur_strobe: CSIZE - 1,
             state_matrix,
         };
@@ -172,17 +172,12 @@ impl<
         // Unset current strobe
         self.cols[self.cur_strobe].set_low()?;
 
-        // Drain stray potential from sense lines
-        // NOTE: This is unsafe because the gpio are stored in an array and (likely) do not implement
-        //       copy or clone. Since they are in an array, we can't move them either.
-        //       Since we're just temporarily sinking the pin and putting it back, this is safe to
-        //       do.
-        for s in self.rows.iter_mut() {
-            let ptr = s as *const R;
-            unsafe {
-                let row = core::ptr::read(ptr);
-                // Temporarily sink sense gpios and reset to sense/read gpio
-                row.into_output_pin(PinState::Low)?.into_input_pin()?;
+        // Move each pin out while changing its mode and store the returned
+        // input pin. A failed conversion consumes the pin and leaves the row
+        // inactive until the caller can reinitialize the matrix.
+        for slot in &mut self.rows {
+            if let Some(row) = slot.take() {
+                *slot = Some(row.into_output_pin(PinState::Low)?.into_input_pin()?);
             }
         }
 
@@ -218,7 +213,10 @@ impl<
 
         for (i, r) in self.rows.iter().enumerate() {
             // Read GPIO
-            let on = r.is_high()?;
+            let on = match r {
+                Some(row) => row.is_high()?,
+                None => false,
+            };
             // Determine matrix index
             let index = self.cur_strobe * RSIZE + i;
             // Record GPIO event and determine current status after debouncing algorithm
@@ -360,5 +358,108 @@ mod converters {
             }
             TriggerEventIterator::new(events)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::Cell;
+
+    struct Pin<'a> {
+        sampled: &'a Cell<bool>,
+        stored: bool,
+        output: bool,
+        fail_transition: bool,
+        dropped: &'a Cell<u8>,
+    }
+
+    impl Drop for Pin<'_> {
+        fn drop(&mut self) {
+            self.dropped.set(self.dropped.get() + 1);
+        }
+    }
+
+    impl OutputPin for Pin<'_> {
+        type Error = ();
+
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            self.stored = false;
+            Ok(())
+        }
+
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            self.stored = true;
+            Ok(())
+        }
+    }
+
+    impl InputPin for Pin<'_> {
+        type Error = ();
+
+        fn is_high(&self) -> Result<bool, Self::Error> {
+            assert!(!self.output);
+            Ok(self.sampled.get())
+        }
+
+        fn is_low(&self) -> Result<bool, Self::Error> {
+            self.is_high().map(|high| !high)
+        }
+    }
+
+    impl<'a> IoPin<Pin<'a>, Pin<'a>> for Pin<'a> {
+        type Error = ();
+
+        fn into_input_pin(mut self) -> Result<Self, Self::Error> {
+            if self.fail_transition {
+                return Err(());
+            }
+            self.output = false;
+            Ok(self)
+        }
+
+        fn into_output_pin(mut self, state: PinState) -> Result<Self, Self::Error> {
+            self.output = true;
+            self.stored = state == PinState::High;
+            Ok(self)
+        }
+    }
+
+    #[test]
+    fn matrix_preserves_pin_ownership_and_senses_each_strobe_independently() {
+        let sampled = Cell::new(false);
+        let dropped = Cell::new(0);
+        let pin = |output| Pin {
+            sampled: &sampled,
+            stored: false,
+            output,
+            fail_transition: false,
+            dropped: &dropped,
+        };
+        let mut matrix =
+            Matrix::<_, _, 2, 1, 2, 100, 200, 10>::new([pin(true), pin(true)], [pin(false)])
+                .unwrap();
+        assert_eq!(matrix.strobe(), 1);
+        assert_eq!(matrix.next_strobe(), Ok(0));
+        assert_eq!(matrix.sense::<()>().unwrap().1, 0);
+        assert!(matrix.cols[0].stored && !matrix.cols[1].stored);
+        assert_eq!(matrix.next_strobe(), Ok(1));
+        sampled.set(true);
+        assert_eq!(matrix.sense::<()>().unwrap().1, 1);
+        assert!(!matrix.cols[0].stored && matrix.cols[1].stored);
+        assert!(matrix.generate_key_event(0).is_some());
+        assert!(matrix.generate_key_event(2).is_none());
+        assert_eq!(dropped.get(), 0);
+
+        matrix.rows[0].as_mut().unwrap().fail_transition = true;
+        assert_eq!(matrix.next_strobe(), Err(()));
+        assert!(matrix.rows[0].is_none());
+        assert_eq!(matrix.next_strobe(), Ok(0));
+        assert!(matches!(
+            matrix.sense::<()>().unwrap().0[0],
+            KeyEvent::Off { .. }
+        ));
+        drop(matrix);
+        assert_eq!(dropped.get(), 3);
     }
 }

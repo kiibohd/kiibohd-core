@@ -219,6 +219,7 @@ pub struct HidInterface<
     kbd_updated: bool,
     kbd_led_producer: Producer<'a, LedState, KBD_LED_SIZE>,
     kbd_led_state: u8,
+    kbd_led_pending: u8,
     ctrl: HIDClass<'a, B>,
     ctrl_consumer: Consumer<'a, CtrlState, CTRL_SIZE>,
     ctrl_report: SysCtrlConsumerCtrlReport,
@@ -296,6 +297,7 @@ impl<
             kbd_updated: true,
             kbd_led_producer,
             kbd_led_state: 0,
+            kbd_led_pending: 0,
             ctrl,
             ctrl_consumer,
             ctrl_report: SysCtrlConsumerCtrlReport {
@@ -412,54 +414,33 @@ impl<
                     self.kbd_updated = true;
                     debug!("kbd: {:?}", state);
                     match state {
-                        KeyState::Press(key) => {
-                            // Ignore 0
-                            // - 6KRO -
-                            // Modifiers
-                            if key & 0xE0 == 0xE0 {
-                                self.kbd_6kro_report.modifier |= 1 << (key ^ 0xE0);
-                                // Left shift 1 by key XOR 0xE0
-                            }
-                            // Keys
-                            for pos in self.kbd_6kro_report.keycodes.iter_mut() {
-                                // Check to see if key is already presed
-                                if *pos == key {
-                                    break;
-                                }
-                                // Set the key if we encounter a 0 (no key set)
-                                if *pos == 0 {
-                                    *pos = key;
-                                    break;
+                        KeyState::Press(key @ 1..=0xe7) => {
+                            if key >= 0xe0 {
+                                self.kbd_6kro_report.modifier |= 1 << (key - 0xe0);
+                            } else if !self.kbd_6kro_report.keycodes.contains(&key) {
+                                if let Some(slot) = self
+                                    .kbd_6kro_report
+                                    .keycodes
+                                    .iter_mut()
+                                    .find(|slot| **slot == 0)
+                                {
+                                    *slot = key;
                                 }
                             }
-
-                            // - NKRO -
                             self.nkro_bit(key, true);
                         }
-                        KeyState::Release(key) => {
-                            // - 6KRO -
-                            // Modifiers
-                            if key & 0xE0 == 0xE0 {
-                                self.kbd_6kro_report.modifier |= 1 << (key ^ 0xE0);
-                                // Left shift 1 by key XOR 0xE0
+                        KeyState::Release(key @ 1..=0xe7) => {
+                            if key >= 0xe0 {
+                                self.kbd_6kro_report.modifier &= !(1 << (key - 0xe0));
+                            } else if let Some(index) = self
+                                .kbd_6kro_report
+                                .keycodes
+                                .iter()
+                                .position(|&code| code == key)
+                            {
+                                self.kbd_6kro_report.keycodes[index..].rotate_left(1);
+                                self.kbd_6kro_report.keycodes[5] = 0;
                             }
-                            // Keys
-                            if key != 0 {
-                                // Check to see if key is pressed
-                                if let Some(index) =
-                                    self.kbd_6kro_report.keycodes.iter().position(|&k| k == key)
-                                {
-                                    // Rotate in all the keys
-                                    // OSs will skip all the keys after the first 0 is found in
-                                    // the array.
-                                    self.kbd_6kro_report.keycodes[index..].rotate_left(1);
-                                    // Clear the last index
-                                    self.kbd_6kro_report.keycodes
-                                        [self.kbd_6kro_report.keycodes.len() - 1] = 0;
-                                }
-                            }
-
-                            // - NKRO -
                             self.nkro_bit(key, false);
                         }
                         KeyState::Clear => {
@@ -472,7 +453,7 @@ impl<
                             // - NKRO -
                             self.kbd_nkro_report.keybitmap = [0; 29];
                         }
-                        KeyState::Unknown => {}
+                        KeyState::Press(_) | KeyState::Release(_) | KeyState::Unknown => {}
                     }
                 }
                 None => {
@@ -689,47 +670,33 @@ impl<
 
         match res {
             Ok(info) => {
-                // Inferface / report_id
-                // 0 -> Boot
-                // 1 -> Report
-                // However, we are only keeping track of "events" so there's no
-                // risk of double countings. There's actually a risk of missing a report
-                // in some cases, so having two chances at it increases the chances
-                // of seeing the event (if there's a quick succession of SET_REPORTs
-                // before calling this function, the previous buffer will be lost).
                 trace!("set_report: {:?} {:?}", info, buf);
-
-                // Compare new state with previous
-                // Each bit represents an id of kll_hid::LedIndicator
-                let mut cur = buf[0];
-                let mut prev = self.kbd_led_state;
-                for id in 1..=5 {
-                    // Compare current vs. previous event bits
-                    if (cur & 0x1) != (prev & 0x1) {
-                        // Enqueue event
-                        if cur & 0x1 == 1 {
-                            self.kbd_led_producer
-                                .enqueue(LedState::Activate(id))
-                                .unwrap();
-                        } else {
-                            self.kbd_led_producer
-                                .enqueue(LedState::Deactivate(id))
-                                .unwrap();
-                        }
-                    }
-
-                    // Shift bits
-                    cur <<= 1;
-                    prev <<= 1;
-                }
-
-                // Update state for the next comparison
-                self.kbd_led_state = buf[0];
+                self.kbd_led_pending = buf[0];
             }
             Err(UsbError::WouldBlock) => {}
             Err(err) => {
                 error!("Bad SET_REPORT: {:?}", err);
             }
+        }
+        self.queue_led_changes();
+    }
+
+    fn queue_led_changes(&mut self) {
+        for bit in 0..5 {
+            let mask = 1 << bit;
+            if (self.kbd_led_state ^ self.kbd_led_pending) & mask == 0 {
+                continue;
+            }
+            let id = bit + 1;
+            let event = if self.kbd_led_pending & mask != 0 {
+                LedState::Activate(id)
+            } else {
+                LedState::Deactivate(id)
+            };
+            if self.kbd_led_producer.enqueue(event).is_err() {
+                break;
+            }
+            self.kbd_led_state ^= mask;
         }
     }
 

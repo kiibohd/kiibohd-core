@@ -52,5 +52,6 @@ The lightweight HID-IO API covers only commands that fit in a single report.
 The default HID-IO API handles multi-report commands.
 
 Run `cargo +nightly llvm-cov --locked --workspace --lib` for workspace unit
-coverage. CI enforces a 76% minimum for the standalone HID-IO framing API
-and reports workspace-wide coverage separately.
+coverage. CI enforces a 76% minimum for workspace unit tests and for the
+standalone HID-IO framing API. The separate compiler and C FFI crates run
+their own test and build checks.

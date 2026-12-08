@@ -11,6 +11,7 @@ keywords = ["no-std", "usb", "hid", "embedded"]
 categories = ["embedded", "no-std"]
 
 [dependencies]
+num_enum = { version = "0.7", default-features = false }
 defmt = { version = "0.3", optional = true }
 
 [features]

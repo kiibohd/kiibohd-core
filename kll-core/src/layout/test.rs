@@ -489,3 +489,50 @@ fn basic_init_test() {
 // - Import KLL file and do a handful of manual validation (negative test cases)
 // - Import KLL, retrieve json (or similar datastructure) and automate all triggers and make sure
 // all results are reached
+
+#[test]
+fn layer_fallthrough_and_release_follow_controller_stack_order() {
+    let lookup = LayerLookup::<16>::new(
+        &[
+            0, 1, 6, 0, 1, 0, 0, 1, 1, 6, 0, 1, 2, 0, 2, 1, 6, 0, 1, 4, 0,
+        ],
+        &[],
+        &[],
+        &[0, 0, 10, 20, 30, 40],
+        &[0],
+    );
+    let mut state = LayerState::<16, 16, 4, 4, 8, 8, 8>::new(lookup, 0);
+    let key = |state| TriggerEvent::Switch {
+        state,
+        index: 6,
+        last_state: 0,
+    };
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 0);
+
+    assert!(matches!(
+        state.set_layer(2, layer::State::Shift),
+        TriggerEvent::Layer {
+            state: trigger::LayerState::ShiftActivate,
+            layer: 2,
+            ..
+        }
+    ));
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 2);
+    state.set_layer(1, layer::State::Lock);
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 1);
+    assert!(matches!(
+        state.set_layer(1, layer::State::Off),
+        TriggerEvent::Layer {
+            state: trigger::LayerState::LockDeactivate,
+            layer: 1,
+            ..
+        }
+    ));
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Release)).unwrap().0, 1);
+
+    // A held shift on a locked layer makes it ineffective, as in the C XOR check.
+    state.set_layer(2, layer::State::Lock);
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 0);
+    state.set_layer(2, layer::State::Shift);
+    assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 2);
+}

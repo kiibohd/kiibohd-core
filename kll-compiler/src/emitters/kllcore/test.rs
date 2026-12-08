@@ -256,3 +256,33 @@ fn keystone_basemap_rust() {
     let mut kval = KllCoreValidation::<LAYOUT_SIZE>::new(&kdata, layers, layouts);
     kval.validate();
 }
+
+#[test]
+fn lowers_consumer_and_system_usages_to_their_own_hid_pages() {
+    use crate::types::{Action, Key, ResultType, State, StateMap, StateType};
+    use kll_core::{kll_hid, Capability, CapabilityState};
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let action = |key| Action {
+        result: ResultType::Output(key),
+        state: Some(StateMap::new(vec![State {
+            kind: StateType::Press,
+            time: None,
+        }])),
+    };
+    assert_eq!(
+        action(Key::Consumer("VolumeUp")).kll_core_condition(&mut layouts),
+        Capability::HidConsumerControl {
+            id: kll_hid::ConsumerControl::VolumeUp,
+            state: CapabilityState::Initial,
+            loop_condition_index: 0,
+        }
+    );
+    assert_eq!(
+        action(Key::System("Sleep")).kll_core_condition(&mut layouts),
+        Capability::HidSystemControl {
+            id: kll_hid::SystemControl::Sleep,
+            state: CapabilityState::Initial,
+            loop_condition_index: 0,
+        }
+    );
+}

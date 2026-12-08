@@ -86,14 +86,14 @@ pub mod layer {
     impl State {
         /// Adds the given state to this state
         /// This is a bitwise or operation
-        pub fn add(mut self, state: State) {
-            self |= state;
+        pub fn add(&mut self, state: State) {
+            *self |= state;
         }
 
         /// Removes the given state from this state
         /// This is a bitwise nand operation
-        pub fn remove(mut self, state: State) {
-            self &= !(state);
+        pub fn remove(&mut self, state: State) {
+            *self &= !state;
         }
 
         /// Determine if the given state is present in this state
@@ -151,7 +151,7 @@ pub mod layer {
         type Output = Self;
 
         fn not(self) -> Self::Output {
-            State::from_u32(!(self as u32)).unwrap()
+            State::from_u32((!(self as u32)) & State::ShiftLatchLock as u32).unwrap()
         }
     }
 }
@@ -1172,7 +1172,7 @@ pub mod trigger {
     impl LayerState {
         /// Mergers layer::State and Aodo for TriggerEvent::LayerState
         pub fn from_layer(layer_state: layer::State, activity_state: Aodo) -> Self {
-            LayerState::from_u32(((layer_state as u32) << 1) | activity_state as u32).unwrap()
+            LayerState::from_u32(((layer_state as u32) << 4) | activity_state as u32).unwrap()
         }
     }
 }
