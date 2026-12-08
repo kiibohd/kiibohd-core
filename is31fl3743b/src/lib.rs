@@ -314,6 +314,9 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
 
     /// Called to process DMA data buffer (after interrupt)
     pub fn rx_function(&mut self, rx_buf: &[u32]) -> Result<(), IssiError> {
+        if rx_buf.len() < self.last_rx_len {
+            return Err(IssiError::PdcBufferTooSmall(self.last_rx_len, rx_buf.len()));
+        }
         // Dequeue function as we're finished with it
         let func = if let Some(func) = self.func_queue.dequeue() {
             func
@@ -322,7 +325,7 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
         };
         defmt::trace!("rx_function: {:?} - {:X}", func, rx_buf);
 
-        match func {
+        let result = match func {
             Function::Brightness => self.brightness_set_rx(rx_buf),
             Function::OpenCircuitDetectRead => self.open_circuit_detect_read_rx(rx_buf),
             Function::OpenCircuitDetectSetup => self.open_circuit_detect_setup_rx(rx_buf),
@@ -333,7 +336,9 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
             Function::ShortCircuitDetectSetup => self.short_circuit_detect_setup_rx(rx_buf),
             Function::SoftwareShutdown => self.software_shutdown_rx(rx_buf),
             _ => Err(IssiError::UnhandledFunction(func)),
-        }
+        };
+        self.last_rx_len = 0;
+        result
     }
 
     /// Called to prepare Tx buffer before initiating DMA
@@ -649,6 +654,9 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
     /// Configures registers and does an open circuit detect
     /// Must wait at least 750 us after the registers are set before reading
     pub fn open_circuit_detect_setup(&mut self) -> Result<(), IssiError> {
+        if self.func_queue.capacity() - self.func_queue.len() < 3 {
+            return Err(IssiError::FuncQueueFull);
+        }
         // Set scaling and pwm to max
         self.scale_pwm_max()?;
 
@@ -670,19 +678,15 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
     /// Use open_circuit_lookup() or open_circuit_raw() to read the values.
     /// Must wait at least 750 us after configuring the registers before reading
     pub fn open_circuit_detect_read(&mut self) -> Result<(), IssiError> {
-        // Clear open data
-        self.open_detect_ready = false;
-        if self
-            .func_queue
-            .enqueue(Function::OpenCircuitDetectRead)
-            .is_ok()
-            || self.func_queue.enqueue(Function::Reset).is_err()
-        {
-            defmt::trace!("open_circuit_detect_read");
-            Ok(())
-        } else {
-            Err(IssiError::FuncQueueFull)
+        if self.func_queue.capacity() - self.func_queue.len() < 2 {
+            return Err(IssiError::FuncQueueFull);
         }
+        self.func_queue
+            .enqueue(Function::OpenCircuitDetectRead)
+            .map_err(|_| IssiError::FuncQueueFull)?;
+        self.reset()?;
+        self.open_detect_ready = false;
+        Ok(())
     }
 
     fn open_circuit_detect_setup_rx(&mut self, _rx_buf: &[u32]) -> Result<(), IssiError> {
@@ -734,27 +738,22 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
         &mut self,
         tx_buf: &mut [u32],
     ) -> Result<(usize, usize), IssiError> {
-        // The DMA format encodes the CS and last byte in a transaction
+        let required = CHIPS * (ISSI_OPEN_REG_LEN + 2);
+        if tx_buf.len() < required {
+            return Err(IssiError::PdcBufferTooSmall(required, tx_buf.len()));
+        }
+
         let mut pos = 0;
         for cs in self.cs {
-            // Setup config page in read mode
             tx_buf[pos] = atsam4_var_spi(Page::Config as u8 | ISSI_SPI_READ_BIT, cs, false);
-            pos += 1;
+            tx_buf[pos + 1] = atsam4_var_spi(ISSI_OPEN_REG_START, cs, false);
+            pos += 2;
 
-            // Setup first register to read
-            tx_buf[pos] = atsam4_var_spi(ISSI_OPEN_REG_START, cs, false);
-            pos += 1;
-
-            // Send 0x00, chip will auto-increment which register to read from next
-            for i in 0..ISSI_OPEN_REG_LEN - 2 {
-                //let reg = ISSI_OPEN_REG_START + i as u8;
-                tx_buf[pos + i] = atsam4_var_spi(0x00, cs, false);
-            }
-            pos += ISSI_OPEN_REG_LEN - 2;
-
-            // Set lastxfer on final read byte
-            tx_buf[pos] = atsam4_var_spi(0x00, cs, true);
-            pos += 1;
+            // Clock out every status register before releasing this chip select.
+            let registers = &mut tx_buf[pos..pos + ISSI_OPEN_REG_LEN];
+            registers.fill(atsam4_var_spi(0, cs, false));
+            registers[ISSI_OPEN_REG_LEN - 1] = atsam4_var_spi(0, cs, true);
+            pos += ISSI_OPEN_REG_LEN;
         }
 
         // Set total length to read + register setup
@@ -766,6 +765,9 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
     /// Configures registers and does a short circuit detect
     /// Must wait at least 750 us after the registers are set before reading
     pub fn short_circuit_detect_setup(&mut self) -> Result<(), IssiError> {
+        if self.func_queue.capacity() - self.func_queue.len() < 3 {
+            return Err(IssiError::FuncQueueFull);
+        }
         // Set scaling and pwm to max
         self.scale_pwm_max()?;
 
@@ -787,19 +789,15 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
     /// Use short_circuit_lookup() or short_circuit_raw() to read the values.
     /// Must wait at least 750 us after configuring the registers before reading
     pub fn short_circuit_detect_read(&mut self) -> Result<(), IssiError> {
-        // Clear short data
-        self.short_detect_ready = false;
-        if self
-            .func_queue
-            .enqueue(Function::ShortCircuitDetectRead)
-            .is_ok()
-            || self.func_queue.enqueue(Function::Reset).is_err()
-        {
-            defmt::trace!("short_circuit_detect_read");
-            Ok(())
-        } else {
-            Err(IssiError::FuncQueueFull)
+        if self.func_queue.capacity() - self.func_queue.len() < 2 {
+            return Err(IssiError::FuncQueueFull);
         }
+        self.func_queue
+            .enqueue(Function::ShortCircuitDetectRead)
+            .map_err(|_| IssiError::FuncQueueFull)?;
+        self.reset()?;
+        self.short_detect_ready = false;
+        Ok(())
     }
 
     fn short_circuit_detect_setup_rx(&mut self, _rx_buf: &[u32]) -> Result<(), IssiError> {
@@ -886,10 +884,8 @@ impl<const CHIPS: usize, const QUEUE_SIZE: usize> Is31fl3743bAtsam4Dma<CHIPS, QU
     /// This is used by the open and short detection features
     fn scale_pwm_max(&mut self) -> Result<(), IssiError> {
         for chip in 0..CHIPS {
-            for ch in ISSI_PAGE_START as usize..ISSI_PAGE_LEN {
-                self.page_buf.scaling[chip][ch] = 0xFF;
-                self.page_buf.pwm[chip][ch] = 0xFF;
-            }
+            self.page_buf.scaling[chip].fill(0xff);
+            self.page_buf.pwm[chip].fill(0xff);
         }
         // Enqueue scaling and pwm updates
         self.pwm()?;
@@ -1372,5 +1368,67 @@ where
             self.read_buffer(spi, deassert_cs, Page::Config, ISSI_OPEN_REG_START)?;
         defmt::info!("Detect: {:?}", buf);
         Ok(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dma_detection_reads_all_registers_for_each_chip() {
+        const WORDS_PER_CHIP: usize = ISSI_OPEN_REG_LEN + 2;
+        const WORDS: usize = 2 * WORDS_PER_CHIP;
+        let mut driver = Is31fl3743bAtsam4Dma::<2, 8>::new([0, 1], 128, true);
+        assert_eq!(
+            driver.open_circuit_raw(),
+            Err(IssiError::OpenDetectNotReady)
+        );
+        assert_eq!(
+            driver.short_circuit_raw(),
+            Err(IssiError::ShortDetectNotReady)
+        );
+
+        let mut tx = [0; 512];
+        driver.open_circuit_detect_setup().unwrap();
+        assert_eq!(driver.pwm_page_buf()[0], [0xff; ISSI_PAGE_LEN]);
+        assert_eq!(driver.scaling_page_buf()[1], [0xff; ISSI_PAGE_LEN]);
+        assert_eq!(driver.tx_function(&mut tx).unwrap().0, 0);
+        driver.rx_function(&[]).unwrap();
+        driver.open_circuit_detect_read().unwrap();
+        // The read operation itself follows the queued setup operations.
+        loop {
+            let (receive, send) = driver.tx_function(&mut tx).unwrap();
+            if receive > 0 {
+                assert_eq!((receive, send), (WORDS, WORDS));
+                break;
+            }
+            driver.rx_function(&[]).unwrap();
+        }
+        for (chip, frame) in tx.as_chunks::<WORDS_PER_CHIP>().0[..2].iter().enumerate() {
+            assert_eq!(atsam4_var_data(frame[0]), (0xd2, chip as u8, false));
+            assert_eq!(atsam4_var_data(frame[1]), (0x03, chip as u8, false));
+            assert_eq!(
+                atsam4_var_data(frame[WORDS_PER_CHIP - 1]),
+                (0, chip as u8, true)
+            );
+        }
+
+        let mut rx = [0; WORDS];
+        rx[WORDS_PER_CHIP - 1] = 0x80;
+        rx[WORDS_PER_CHIP + 2] = 0x01;
+        assert_eq!(
+            driver.rx_function(&rx[..WORDS - 1]),
+            Err(IssiError::PdcBufferTooSmall(WORDS, WORDS - 1))
+        );
+        driver.rx_function(&rx).unwrap();
+        assert_eq!(driver.open_circuit_lookup(0, 255), Ok(true));
+        assert_eq!(driver.open_circuit_lookup(1, 0), Ok(true));
+        assert_eq!(driver.open_circuit_lookup(0, 0), Ok(false));
+        let (_, reset_words) = driver.tx_function(&mut tx).unwrap();
+        assert!(reset_words > 0);
+        assert_eq!(atsam4_var_data(tx[1]).0, 0x2f);
+        driver.rx_function(&[]).unwrap();
+        assert_eq!(driver.tx_function(&mut tx), Err(IssiError::FuncQueueEmpty));
     }
 }

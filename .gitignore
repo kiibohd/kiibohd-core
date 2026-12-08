@@ -60,6 +60,8 @@ kiibohd-hid-io-ffi/target/
 
 # Remove Cargo.lock only for executable targets
 Cargo.lock
+!/Cargo.lock
+!/kll-compiler/Cargo.lock
 
 # Backup files from rustfmt
 **/*.rs.bk

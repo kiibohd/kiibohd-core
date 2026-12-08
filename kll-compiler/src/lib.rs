@@ -1,5 +1,3 @@
-#![feature(if_let_guard)]
-#![feature(map_try_insert)]
 #![allow(incomplete_features)]
 
 pub mod emitters;
@@ -118,7 +116,7 @@ impl<'a> KllFile<'a> {
 }
 
 impl<'a> KllState<'a> {
-    pub fn triggers(&self) -> impl Iterator<Item = &Trigger> + '_ {
+    pub fn triggers(&self) -> impl Iterator<Item = &Trigger<'_>> + '_ {
         let groups = self
             .keymap
             .iter()
@@ -127,13 +125,13 @@ impl<'a> KllState<'a> {
         combos.into_iter().flatten()
     }
 
-    pub fn trigger_lists(&self) -> impl Iterator<Item = &TriggerList> + '_ {
+    pub fn trigger_lists(&self) -> impl Iterator<Item = &TriggerList<'_>> + '_ {
         self.keymap
             .iter()
             .map(|Mapping(trigger_groups, _, _)| trigger_groups)
     }
 
-    pub fn actions(&self) -> impl Iterator<Item = &Action> + '_ {
+    pub fn actions(&self) -> impl Iterator<Item = &Action<'_>> + '_ {
         let groups = self
             .keymap
             .iter()
@@ -142,13 +140,15 @@ impl<'a> KllState<'a> {
         combos.into_iter().flatten()
     }
 
-    pub fn result_lists(&self) -> impl Iterator<Item = &ResultList> + '_ {
+    pub fn result_lists(&self) -> impl Iterator<Item = &ResultList<'_>> + '_ {
         self.keymap
             .iter()
             .map(|Mapping(_, _, result_groups)| result_groups)
     }
 
-    pub fn trigger_result_lists(&self) -> impl Iterator<Item = (&TriggerList, &ResultList)> + '_ {
+    pub fn trigger_result_lists(
+        &self,
+    ) -> impl Iterator<Item = (&TriggerList<'_>, &ResultList<'_>)> + '_ {
         self.keymap
             .iter()
             .map(|Mapping(trigger_groups, _, result_groups)| (trigger_groups, result_groups))
@@ -158,13 +158,24 @@ impl<'a> KllState<'a> {
         self.keymap
             .iter()
             .filter_map(|Mapping(trigger_groups, _, result_groups)| match 1 {
-                _ if trigger_groups.iter().count() == 1 && result_groups.iter().count() == 1 => match 1 {
-                    _ if let (TriggerType::Key(Key::Scancode(s)), ResultType::Output(Key::Usb(u))) = (&trigger_groups.iter().next().unwrap().trigger, &result_groups.iter().next().unwrap().result)  => Some((*u, *s)),
-                    _ => None,
-                },
-                _ => None
+                _ if trigger_groups.iter().count() == 1 && result_groups.iter().count() == 1 => {
+                    match 1 {
+                        _ if let (
+                            TriggerType::Key(Key::Scancode(s)),
+                            ResultType::Output(Key::Usb(u)),
+                        ) = (
+                            &trigger_groups.iter().next().unwrap().trigger,
+                            &result_groups.iter().next().unwrap().result,
+                        ) =>
+                        {
+                            Some((*u, *s))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
             })
-        .collect::<HashMap<&str, usize>>()
+            .collect::<HashMap<&str, usize>>()
     }
 
     pub fn scancodes(&self) -> Vec<usize> {
@@ -180,7 +191,7 @@ impl<'a> KllState<'a> {
             .collect()
     }
 
-    pub fn animations(&self) -> impl Iterator<Item = &AnimationResult> + '_ {
+    pub fn animations(&self) -> impl Iterator<Item = &AnimationResult<'_>> + '_ {
         self.actions().filter_map(|action| match &action.result {
             ResultType::Animation(anim) => Some(anim),
             _ => None,
@@ -323,7 +334,7 @@ impl<'a> KllDatastore<'a> {
 }
 
 #[allow(clippy::result_large_err)]
-pub fn parse(text: &str) -> Result<KllFile, PestError> {
+pub fn parse(text: &str) -> Result<KllFile<'_>, PestError> {
     KllFile::from_str(text)
 }
 

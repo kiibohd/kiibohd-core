@@ -13,7 +13,7 @@ use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 /// # Arguments
 ///
 /// * `event`: The TriggerEvent to convert.  This should always be a `TriggerEvent::Rotation`,
-/// if it is anything else a CapabilityRun::NoOp will be returned
+///   if it is anything else a CapabilityRun::NoOp will be returned
 ///
 /// returns: CapabilityRun::Rotate
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {

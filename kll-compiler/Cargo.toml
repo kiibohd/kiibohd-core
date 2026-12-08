@@ -15,7 +15,7 @@ clap                = { version = "3.2", features = ["derive"] }
 derive-object-merge = "0.1.0-alpha1"
 enum-utils          = "0.1"
 kll-core            = { version = "0.1", path = "../kll-core" }
-layouts-rs          = "0.1"
+layouts-rs          = { version = "0.1", path = "../vendor/layouts-rs" }
 log                 = { version = "0.4" }
 object-merge        = "0.1.0-alpha1"
 pest                = { version = "2.6", features = ["pretty-print"] }

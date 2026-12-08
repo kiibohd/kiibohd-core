@@ -85,7 +85,7 @@ struct KiibohdOpts {
 fn main() {
     let args = CliOpts::parse();
     if args.debug {
-        println!("=== ARGS === \n{:#?}", &args);
+        println!("=== ARGS === \n{:#?}", args);
     }
 
     let mut filestore = Filestore::new();

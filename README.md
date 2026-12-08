@@ -25,3 +25,32 @@ cargo fmt --all
 cargo test --all
 cargo doc --all
 ```
+
+## Reusing components
+
+- KLL keymaps use `kll-core` at runtime and `kll-compiler` at build time. Both
+  build on stable Rust. Legacy `kiibohd-usb` and the default HID-IO command
+  stack still require nightly through their protocol dependency.
+- RMK boards can use `kiibohd-hid-io` with `default-features = false`. The
+  `single_report` module handles the USB descriptor and packet framing.
+  Board commands, the keymap, and the USB transport stay in the firmware.
+- The C FFI crate keeps the published 0.1 hall-effect API for ABI compatibility.
+  New Rust users can use the 0.2 hall-effect crate in this workspace.
+
+## C controller comparison
+
+The C controller places scan drivers under `Scan`, KLL execution under
+`Macro/PartialMap`, pixel processing under `Macro/PixelMap`, and USB
+and HID-IO under `Output`. The Rust workspace has reusable switch and
+hall-effect scanning, KLL tables and action dispatch, USB reports, HID-IO, and
+an IS31FL3743B driver. [C controller source](https://github.com/kiibohd/controller)
+
+The KLL compiler still lacks complete action lowering and timing support.
+KLL mouse and joystick actions, the C pixel animation engine, several trigger
+voting rules, and board-specific scan and output drivers also need follow-up.
+The lightweight HID-IO API covers only commands that fit in a single report.
+The default HID-IO API handles multi-report commands.
+
+Run `cargo +nightly llvm-cov --locked --workspace --lib` for workspace unit
+coverage. CI enforces a 76% minimum for the standalone HID-IO framing API
+and reports workspace-wide coverage separately.

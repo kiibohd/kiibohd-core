@@ -77,7 +77,7 @@ pub struct TriggerConditionList(pub Vec<Vec<kll_core::TriggerCondition>>);
 pub struct TriggerList<'a>(pub Vec<Vec<Trigger<'a>>>);
 
 impl<'a> TriggerList<'a> {
-    pub fn iter(&self) -> impl Iterator<Item = &Trigger> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = &Trigger<'_>> + '_ {
         self.0.iter().flatten()
     }
 
@@ -165,7 +165,7 @@ pub struct ResultCapabilitiesList(pub Vec<Vec<kll_core::Capability>>);
 pub struct ResultList<'a>(pub Vec<Vec<Action<'a>>>);
 
 impl<'a> ResultList<'a> {
-    pub fn iter(&self) -> impl Iterator<Item = &Action> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = &Action<'_>> + '_ {
         self.0.iter().flatten()
     }
 
@@ -869,26 +869,26 @@ impl<'a> Action<'a> {
                 }
             }
             ResultType::Layer((_mode, _indices)) => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
             ResultType::Animation(_animation_result) => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
             ResultType::Capability((_capability, _state)) => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
             ResultType::Text(_text) => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
             ResultType::UnicodeText(_text) => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
             ResultType::NOP => kll_core::Capability::NoOp {
                 state: kll_core::CapabilityState::None,
                 loop_condition_index: 0,
             },
             _ => {
-                panic!("Incomplete {:?}", &self.result);
+                panic!("Incomplete {:?}", self.result);
             }
         }
     }

@@ -126,10 +126,10 @@ impl<
         const IDLE_MS: u32,
     > Matrix<C, R, CSIZE, RSIZE, MSIZE, SCAN_PERIOD_US, DEBOUNCE_US, IDLE_MS>
 {
-    pub fn new<'a, E: 'a>(cols: [C; CSIZE], rows: [R; RSIZE]) -> Result<Self, E>
+    pub fn new<'a, E>(cols: [C; CSIZE], rows: [R; RSIZE]) -> Result<Self, E>
     where
         C: OutputPin<Error = E>,
-        E: core::convert::From<<C as OutputPin>::Error>,
+        E: 'a + core::convert::From<<C as OutputPin>::Error>,
     {
         let state_matrix = [KeyState::<CSIZE, SCAN_PERIOD_US, DEBOUNCE_US, IDLE_MS>::new(); MSIZE];
         let mut res = Self {
@@ -161,11 +161,12 @@ impl<
     }
 
     /// Next strobe
-    pub fn next_strobe<'a, E: 'a>(&'a mut self) -> Result<usize, E>
+    pub fn next_strobe<'a, E>(&'a mut self) -> Result<usize, E>
     where
         C: OutputPin<Error = E> + IoPin<R, C>,
         R: InputPin<Error = E> + IoPin<R, C>,
-        E: core::convert::From<<R as IoPin<R, C>>::Error>
+        E: 'a
+            + core::convert::From<<R as IoPin<R, C>>::Error>
             + core::convert::From<<C as IoPin<R, C>>::Error>,
     {
         // Unset current strobe
@@ -206,9 +207,9 @@ impl<
     /// Sense a column of switches
     ///
     /// Returns the results of each row for the currently strobed column and the measured strobe
-    pub fn sense<'a, E: 'a>(&'a mut self) -> Result<([KeyEvent; RSIZE], usize), E>
+    pub fn sense<'a, E>(&'a mut self) -> Result<([KeyEvent; RSIZE], usize), E>
     where
-        E: core::convert::From<<R as InputPin>::Error>,
+        E: 'a + core::convert::From<<R as InputPin>::Error>,
     {
         let mut res = [KeyEvent::Off {
             idle: false,

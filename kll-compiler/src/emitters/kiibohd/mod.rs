@@ -30,7 +30,7 @@ impl<'a> Capability<'a> {
         )
     }
     fn cap_str(&self, i: usize) -> String {
-        let feature = match SAFE_CAPABILITIES.iter().any(|&cap| cap == self.0) {
+        let feature = match SAFE_CAPABILITIES.contains(&self.0) {
             true => "CapabilityFeature_Safe",
             false => "CapabilityFeature_None",
         };

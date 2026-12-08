@@ -13,9 +13,9 @@ use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 /// # Arguments
 ///
 /// * `event`: The TriggerEvent to convert.  This should always be one of:
-/// `TriggerEvent::AnalogDistance`, `TriggerEvent::AnalogVelocity`,
-/// `TriggerEvent::AnalogAcceleration` or `TriggerEvent::AnalogJerk`.
-/// if it is anything else a CapabilityRun::NoOp will be returned
+///   `TriggerEvent::AnalogDistance`, `TriggerEvent::AnalogVelocity`,
+///   `TriggerEvent::AnalogAcceleration` or `TriggerEvent::AnalogJerk`.
+///   if it is anything else a CapabilityRun::NoOp will be returned
 ///
 /// returns: CapabilityRun::Analog
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {

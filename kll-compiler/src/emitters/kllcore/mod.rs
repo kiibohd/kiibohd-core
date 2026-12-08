@@ -9,7 +9,7 @@ use crate::types::{Key, ResultCapabilitiesList, TriggerConditionList, TriggerTyp
 use crate::{KllGroups, KllState};
 use layouts_rs::Layouts;
 use log::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
@@ -62,37 +62,27 @@ impl<'a> KllCoreData<'a> {
                 let trigger_guide = trigger_list.kll_core_guide();
                 let trigger_condition_guide = trigger_list.kll_core_condition_guide();
                 // Determine if trigger guide has already been added
-                let trigger_pos =
-                    match trigger_hash.try_insert(trigger_guide.clone(), trigger_guides.len()) {
-                        Ok(pos) => {
-                            trigger_guides.append(&mut trigger_guide.clone());
-                            *pos
-                        }
-                        Err(err) => *err.entry.get(),
-                    };
+                let trigger_pos = *trigger_hash
+                    .entry(trigger_guide.clone())
+                    .or_insert_with(|| {
+                        let offset = trigger_guides.len();
+                        trigger_guides.extend(trigger_guide);
+                        offset
+                    });
 
                 let result_guide = result_list.kll_core_guide(layouts);
                 let result_capability_guide = result_list.kll_core_capability_guide(layouts);
-                // Determine if result guide has already been added
-                let result_pos =
-                    match result_hash.try_insert(result_guide.clone(), result_guides.len()) {
-                        Ok(pos) => {
-                            result_guides.append(&mut result_guide.clone());
-                            *pos
-                        }
-                        Err(err) => *err.entry.get(),
-                    };
+                let result_pos = *result_hash.entry(result_guide.clone()).or_insert_with(|| {
+                    let offset = result_guides.len();
+                    result_guides.extend(result_guide);
+                    offset
+                });
 
-                // Add trigger:result mapping
-                // Maps to the trigger guide index position, result guide index position
-                // and the trigger_result_map index position (needed for the layer lookup)
-                if trigger_result_hash
-                    .try_insert(
-                        (trigger_condition_guide, result_capability_guide),
-                        (trigger_pos, result_pos, trigger_result_map.len()),
-                    )
-                    .is_ok()
+                // The layer table points to each deduplicated trigger and result pair.
+                if let Entry::Vacant(entry) =
+                    trigger_result_hash.entry((trigger_condition_guide, result_capability_guide))
                 {
+                    entry.insert((trigger_pos, result_pos, trigger_result_map.len()));
                     trigger_result_map.push(trigger_pos as u16);
                     trigger_result_map.push(result_pos as u16);
                 }
@@ -298,26 +288,15 @@ impl<'a, const LAYOUT_SIZE: usize> KllCoreValidation<'a, LAYOUT_SIZE> {
                 // TODO Handle combos and sequences
                 const LSIZE: usize = 4;
                 for combo in &mapping.0 .0 {
-                    // Make sure we can satisfy the timing requirement
-                    let mut ready = false;
-                    while !ready {
-                        for elem in combo {
-                            if let Some(state) = &elem.state {
-                                if state.states[0].time.is_none() {
-                                    ready = true;
-                                    break;
-                                } else {
-                                    panic!("time states not handled yet: {:?}", elem);
-                                }
-                            } else {
-                                ready = true;
-                                break;
-                            }
-                        }
-                    }
-
                     // Convert each Trigger to a TriggerEvent
                     for elem in combo {
+                        assert!(
+                            elem.state.as_ref().is_none_or(|state| state
+                                .states
+                                .iter()
+                                .all(|item| item.time.is_none())),
+                            "time states not handled yet: {elem:?}"
+                        );
                         trace!("t elem: {:?}", elem);
 
                         // Convert to TriggerCondition
@@ -342,22 +321,14 @@ impl<'a, const LAYOUT_SIZE: usize> KllCoreValidation<'a, LAYOUT_SIZE> {
 
                 // Convert results to capability runs
                 for combo in &mapping.2 .0 {
-                    // Wait for the first combo element (timing requirements)
-                    let mut ready = false;
-                    while !ready {
-                        for elem in combo {
-                            if let Some(state) = &elem.state {
-                                if state.states[0].time.is_none() {
-                                    ready = true;
-                                    break;
-                                } else {
-                                    panic!("time states not handled yet: {:?}", elem);
-                                }
-                            } else {
-                                ready = true;
-                                break;
-                            }
-                        }
+                    for elem in combo {
+                        assert!(
+                            elem.state.as_ref().is_none_or(|state| state
+                                .states
+                                .iter()
+                                .all(|item| item.time.is_none())),
+                            "time states not handled yet: {elem:?}"
+                        );
                     }
 
                     // Retrieve CapabilityRun results

@@ -27,13 +27,13 @@ impl KLLParser {
     fn EOI(_input: Node) -> Result<()> {
         Ok(())
     }
-    fn word(input: Node) -> Result<&str> {
+    fn word(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str())
     }
-    fn string(input: Node) -> Result<&str> {
+    fn string(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str().trim_matches('"'))
     }
-    fn unistr(input: Node) -> Result<&str> {
+    fn unistr(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str().strip_prefix('u').unwrap().trim_matches('"'))
     }
     fn number(input: Node) -> Result<usize> {
@@ -52,29 +52,29 @@ impl KLLParser {
         ))
     }
 
-    fn name(input: Node) -> Result<&str> {
+    fn name(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str())
     }
-    fn value(input: Node) -> Result<&str> {
+    fn value(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str())
     }
-    fn array(input: Node) -> Result<(&str, Option<usize>)> {
+    fn array(input: Node<'_>) -> Result<(&str, Option<usize>)> {
         Ok(match_nodes!(input.into_children();
             [name(n)] => (n, None),
             [name(n), number(i)] => (n, Some(i)),
         ))
     }
-    fn rhs(input: Node) -> Result<&str> {
+    fn rhs(input: Node<'_>) -> Result<&str> {
         Ok(input.as_str())
     }
 
-    fn kv(input: Node) -> Result<(&str, &str)> {
+    fn kv(input: Node<'_>) -> Result<(&str, &str)> {
         Ok(match_nodes!(input.into_children();
             [word(k), word(v)] => (k,v),
             [word(k), ] => (k,"")
         ))
     }
-    fn kvmap(input: Node) -> Result<HashMap<&str, &str>> {
+    fn kvmap(input: Node<'_>) -> Result<HashMap<&str, &str>> {
         Ok(match_nodes!(input.into_children();
             [kv(kv)..] => kv.collect(),
         ))
@@ -193,7 +193,7 @@ impl KLLParser {
         let syscode = input.as_str().strip_prefix("SYS").unwrap();
         Ok(Key::System(syscode.trim_matches('"')))
     }
-    fn none(_input: Node) -> Result<&str> {
+    fn none(_input: Node<'_>) -> Result<&str> {
         Ok("None")
     }
     fn key(input: Node) -> Result<Key> {
@@ -413,7 +413,7 @@ impl KLLParser {
 
 impl<'a> KllFile<'a> {
     #[allow(clippy::should_implement_trait, clippy::result_large_err)]
-    pub fn from_str(text: &str) -> Result<KllFile> {
+    pub fn from_str(text: &str) -> Result<KllFile<'_>> {
         let inputs = KLLParser::parse(Rule::file, text)?;
         let input = inputs.single()?;
 

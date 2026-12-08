@@ -18,6 +18,7 @@ exclude = [
   "kll-compiler",
   "kiibohd-core-ffi",
   "kiibohd-hid-io-ffi",
+  "vendor/layouts-rs",
 ]
 
 # Make sure any dependencies also use the kll-core in this workspace

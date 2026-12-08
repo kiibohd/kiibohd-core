@@ -86,26 +86,23 @@ fn trigger_result() {
     let mut result_guides = Vec::new();
     let mut trigger_result_map: Vec<u16> = Vec::new();
     for (trigger_list, result_list) in state.trigger_result_lists() {
-        let mut trigger_guide = trigger_list.kll_core_guide();
+        let trigger_guide = trigger_list.kll_core_guide();
         // Determine if trigger guide has already been added
-        let trigger_pos = match trigger_hash.try_insert(trigger_guide.clone(), trigger_guide.len())
-        {
-            Ok(pos) => {
-                trigger_guides.append(&mut trigger_guide);
-                *pos
-            }
-            Err(err) => *err.entry.get(),
-        };
+        let trigger_pos = *trigger_hash
+            .entry(trigger_guide.clone())
+            .or_insert_with(|| {
+                let offset = trigger_guides.len();
+                trigger_guides.extend_from_slice(&trigger_guide);
+                offset
+            });
 
-        let mut result_guide = result_list.kll_core_guide(&mut layouts);
+        let result_guide = result_list.kll_core_guide(&mut layouts);
         // Determine if result guide has already been added
-        let result_pos = match result_hash.try_insert(result_guide.clone(), result_guide.len()) {
-            Ok(pos) => {
-                result_guides.append(&mut result_guide);
-                *pos
-            }
-            Err(err) => *err.entry.get(),
-        };
+        let result_pos = *result_hash.entry(result_guide.clone()).or_insert_with(|| {
+            let offset = result_guides.len();
+            result_guides.extend_from_slice(&result_guide);
+            offset
+        });
 
         // Add trigger:result mapping
         if trigger_result_hash

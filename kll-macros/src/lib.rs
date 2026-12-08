@@ -83,7 +83,7 @@ pub fn trigger_guide(input: TokenStream) -> TokenStream {
                                             "TriggerCondition" => {
                                                 // New element
                                                 elem_count += 1;
-                                                prefix_output = Vec::new();
+                                                prefix_output.clear();
                                             }
                                             "Switch" | "Animation" => {
                                                 byte_count = 6;
@@ -227,7 +227,7 @@ pub fn result_guide(input: TokenStream) -> TokenStream {
                                             "Capability" => {
                                                 // New element
                                                 elem_count += 1;
-                                                prefix_output = Vec::new();
+                                                prefix_output.clear();
                                             }
                                             "LayerClear" | "McuFlashMode" | "NoOp" => {
                                                 byte_count = 4;
@@ -427,12 +427,12 @@ pub fn layer_lookup(input: TokenStream) -> TokenStream {
 
                         // 2. Add each of the triggers as a little endian u16
                         if !triggers.is_empty() {
-                            for trigger in triggers {
+                            for trigger in &triggers {
                                 for num in trigger.to_le_bytes() {
                                     output.push(format!("{},", num));
                                 }
                             }
-                            triggers = Vec::new();
+                            triggers.clear();
                         }
                         state = LayerLookupState::TriggersComma;
                     }

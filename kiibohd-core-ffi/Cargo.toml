@@ -33,7 +33,10 @@ capi = []
 c_utf8              = { version = "^0.1", default-features = false }
 heapless            = { version = "^0.7" }
 kiibohd-hid-io-ffi  = { version = "0.1.0", path = "../kiibohd-hid-io-ffi", optional = true }
-kiibohd-hall-effect = { version = "0.1.0", path = "../kiibohd-hall-effect", optional = true }
+kiibohd-hall-effect = { version = "0.1", optional = true }
 kiibohd-keyscanning = { version = "0.1.0", path = "../kiibohd-keyscanning", optional = true }
 kiibohd-usb         = { version = "0.1.0", path = "../kiibohd-usb", optional = true }
 pkg-version         = { version = "^1.0" }
+
+[patch.crates-io]
+kll-core = { path = "../kll-core" }

@@ -15,7 +15,7 @@ use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 /// # Arguments
 ///
 /// * `event`: The TriggerEvent to convert.  This should always be `TriggerEvent::Layer`,
-/// if it is anything else a CapabilityRun::NoOp will be returned
+///   if it is anything else a CapabilityRun::NoOp will be returned
 ///
 /// returns: CapabilityRun::LayerState
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {

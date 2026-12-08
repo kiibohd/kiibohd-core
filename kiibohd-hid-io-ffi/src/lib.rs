@@ -646,10 +646,14 @@ pub unsafe extern "C" fn hidio_h0051_manufacturingres(
         }
     };
 
+    let Ok(command) = Command::try_from(command) else {
+        return HidioStatus::ErrorUnknown;
+    };
+
     // Send command
     if let Err(err) = intf.h0051_manufacturingres(Cmd {
         command,
-        argument,
+        argument: Argument { raw: argument },
         data,
     }) {
         return intf.error_handler(err);
@@ -857,7 +861,7 @@ impl<
                 }
                 HidIoParseError::VecAddFailed => HidioStatus::ErrorDecodeVecAddFailed,
                 HidIoParseError::VecResizeFailed => HidioStatus::ErrorDecodeVecResizeFailed,
-                _ => todo!(),
+                _ => HidioStatus::ErrorUnknown,
             },
             _ => HidioStatus::ErrorUnknown,
         }
@@ -893,7 +897,7 @@ impl<
         const H: usize,
         const S: usize,
         const ID: usize,
-    > Commands<H, { MESSAGE_LEN - 1 }, { MESSAGE_LEN - 4 }, ID>
+    > Commands<H, { MESSAGE_LEN - 1 }, { MESSAGE_LEN - 2 }, { MESSAGE_LEN - 4 }, ID>
     for CommandInterface<TX, RX, N, H, S, ID>
 {
     fn default_packet_chunk(&self) -> u32 {
@@ -1132,7 +1136,7 @@ impl<
     fn h0050_manufacturing_cmd(&mut self, data: h0050::Cmd) -> Result<h0050::Ack, h0050::Nak> {
         // Callback
         unsafe {
-            if h0050_manufacturing_cmd(data.command, data.argument) {
+            if h0050_manufacturing_cmd(data.command as u16, data.argument.raw) {
                 Ok(h0050::Ack {})
             } else {
                 Err(h0050::Nak {})

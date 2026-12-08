@@ -14,7 +14,7 @@ use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 /// # Arguments
 ///
 /// * `event`: The TriggerEvent to convert.  This should always be `TriggerEvent::Animation`,
-/// if it is anything else a CapabilityRun::NoOp will be returned
+///   if it is anything else a CapabilityRun::NoOp will be returned
 ///
 /// returns: CapabilityRun::PixelAnimationIndex
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {

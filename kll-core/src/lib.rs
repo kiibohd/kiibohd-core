@@ -6,7 +6,6 @@
 // copied, modified, or distributed except according to those terms.
 
 #![no_std]
-#![feature(let_chains)]
 
 #[macro_use]
 extern crate static_assertions;
@@ -530,21 +529,140 @@ impl Capability {
     /// Generate a CapabilityRun using a Capability + TriggerEvent
     /// The TriggerEvent is only important when CapabilityState::Passthrough is set.
     pub fn generate(&self, event: TriggerEvent, _loop_condition_lookup: &[u32]) -> CapabilityRun {
-        // TODO: Handle loop_condition_index
+        // The result guide schedules the action using its loop condition before calling this.
         match self {
-            Capability::NoOp { state, .. } => CapabilityRun::NoOp {
+            Self::NoOp { state, .. } => CapabilityRun::NoOp {
                 state: state.event(event),
             },
-            Capability::HidKeyboard { state, id, .. } => CapabilityRun::HidKeyboard {
+            Self::Rotate {
+                state,
+                index,
+                increment,
+                ..
+            } => CapabilityRun::Rotate {
+                state: state.event(event),
+                index: *index,
+                increment: *increment,
+            },
+            Self::LayerClear { state, .. } => CapabilityRun::LayerClear {
+                state: state.event(event),
+            },
+            Self::LayerState {
+                state,
+                layer,
+                layer_state,
+                ..
+            } => CapabilityRun::LayerState {
+                state: state.event(event),
+                layer: *layer,
+                layer_state: *layer_state,
+            },
+            Self::LayerRotate {
+                state, direction, ..
+            } => CapabilityRun::LayerRotate {
+                state: state.event(event),
+                direction: *direction,
+            },
+            Self::HidProtocol { state, mode, .. } => CapabilityRun::HidProtocol {
+                state: state.event(event),
+                mode: *mode,
+            },
+            Self::HidKeyboard { state, id, .. } => CapabilityRun::HidKeyboard {
                 state: state.event(event),
                 id: *id,
             },
-            _ => {
-                panic!(
-                    "Missing implementation for Capability::generate: {:?}",
-                    self
-                );
+            Self::HidKeyboardState {
+                state,
+                id,
+                key_state,
+                ..
+            } => CapabilityRun::HidKeyboardState {
+                state: state.event(event),
+                id: *id,
+                key_state: *key_state,
+            },
+            Self::HidConsumerControl { state, id, .. } => CapabilityRun::HidConsumerControl {
+                state: state.event(event),
+                id: *id,
+            },
+            Self::HidSystemControl { state, id, .. } => CapabilityRun::HidSystemControl {
+                state: state.event(event),
+                id: *id,
+            },
+            Self::McuFlashMode { state, .. } => CapabilityRun::McuFlashMode {
+                state: state.event(event),
+            },
+            Self::PixelAnimationControl { state, mode, .. } => {
+                CapabilityRun::PixelAnimationControl {
+                    state: state.event(event),
+                    mode: *mode,
+                }
             }
+            Self::PixelAnimationIndex { state, index, .. } => CapabilityRun::PixelAnimationIndex {
+                state: state.event(event),
+                index: *index,
+            },
+            Self::PixelFadeControl {
+                state,
+                profile,
+                command,
+                arg,
+                ..
+            } => CapabilityRun::PixelFadeControl {
+                state: state.event(event),
+                profile: *profile,
+                command: *command,
+                arg: *arg,
+            },
+            Self::PixelFadeLayer { state, layer, .. } => CapabilityRun::PixelFadeLayer {
+                state: state.event(event),
+                layer: *layer,
+            },
+            Self::PixelFadeSet {
+                state,
+                profile,
+                config,
+                period,
+                ..
+            } => CapabilityRun::PixelFadeSet {
+                state: state.event(event),
+                profile: *profile,
+                config: *config,
+                period: *period,
+            },
+            Self::PixelGammaControl { state, mode, .. } => CapabilityRun::PixelGammaControl {
+                state: state.event(event),
+                mode: *mode,
+            },
+            Self::PixelLedControl {
+                state,
+                mode,
+                amount,
+                ..
+            } => CapabilityRun::PixelLedControl {
+                state: state.event(event),
+                mode: *mode,
+                amount: *amount,
+            },
+            Self::PixelTest {
+                state, test, index, ..
+            } => CapabilityRun::PixelTest {
+                state: state.event(event),
+                test: *test,
+                index: *index,
+            },
+            Self::HidioOpenUrl { state, index, .. } => CapabilityRun::HidioOpenUrl {
+                state: state.event(event),
+                index: *index,
+            },
+            Self::HidioUnicodeString { state, index, .. } => CapabilityRun::HidioUnicodeString {
+                state: state.event(event),
+                index: *index,
+            },
+            Self::HidioUnicodeState { state, unicode, .. } => CapabilityRun::HidioUnicodeState {
+                state: state.event(event),
+                unicode: *unicode,
+            },
         }
     }
 
@@ -814,6 +932,7 @@ impl CapabilityRun {
             CapabilityRun::McuFlashMode { state, .. } => *state,
             CapabilityRun::HidLed { state, .. } => *state,
             CapabilityRun::PixelAnimationControl { state, .. } => *state,
+            CapabilityRun::PixelAnimationIndex { state, .. } => *state,
             CapabilityRun::PixelFadeControl { state, .. } => *state,
             CapabilityRun::PixelFadeLayer { state, .. } => *state,
             CapabilityRun::PixelFadeSet { state, .. } => *state,
@@ -824,9 +943,6 @@ impl CapabilityRun {
             CapabilityRun::HidioOpenUrl { state, .. } => *state,
             CapabilityRun::HidioUnicodeString { state, .. } => *state,
             CapabilityRun::HidioUnicodeState { state, .. } => *state,
-            _ => {
-                panic!("CapabilityRun type not handled for state({:?})", self)
-            }
         }
     }
 }
