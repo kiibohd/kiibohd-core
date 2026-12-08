@@ -1,6 +1,6 @@
 [package]
 name = "kiibohd-keyscanning"
-version = "0.1.4"
+version = "0.1.5"
 authors = ["Zion Koyl <hiszd1@gmail.com>", "Jacob Alexander <haata@kiibohd.com>"]
 description = "Kiibohd gpio keyscanning module for momentary push button switches (keyboards)"
 license = "MIT OR Apache-2.0"
@@ -15,7 +15,7 @@ categories = ["embedded", "no-std", "hardware-support"]
 defmt           = { version = "0.3", optional = true }
 embedded-hal    = { version = "0.2.7", features = ["unproven"] }
 heapless        = { version = "0.7", optional = true }
-kll-core        = { version = "^0.1.8", path = "../kll-core", optional = true }
+kll-core        = { version = "0.1.9", path = "../kll-core", optional = true }
 
 [features]
 

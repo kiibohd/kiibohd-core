@@ -1,6 +1,6 @@
 [package]
 name = "kll-compiler"
-version = "0.1.3"
+version = "0.1.4"
 authors = ["Smasher816 <Smasher816@gmail.com>", "Jacob Alexander <haata@kiibohd.com>"]
 license = "MIT OR Apache-2.0"
 edition = "2021"
@@ -14,8 +14,8 @@ alphanumeric-sort   = "1.5"
 clap                = { version = "3.2", features = ["derive"] }
 derive-object-merge = "0.1.0-alpha1"
 enum-utils          = "0.1"
-kll-core            = { version = "0.1", path = "../kll-core" }
-layouts-rs          = { version = "0.1", path = "../vendor/layouts-rs" }
+kll-core            = { version = "0.1.9", path = "../kll-core" }
+layouts-rs          = { version = "0.1.1", path = "../layouts-rs" }
 log                 = { version = "0.4" }
 object-merge        = "0.1.0-alpha1"
 pest                = { version = "2.6", features = ["pretty-print"] }
