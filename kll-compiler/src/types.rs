@@ -915,6 +915,58 @@ impl<'a> Action<'a> {
                             mode,
                         }
                     }
+                    ("ledControl", [mode, amount]) => {
+                        use kll_core::pixel::LedControl::*;
+                        // C controller's LedControl enum has a different wire order.
+                        let modes = [
+                            BrightnessDecrease,
+                            BrightnessIncrease,
+                            BrightnessSet,
+                            DisableLeds,
+                            EnableLeds,
+                            ToggleLeds,
+                            FpsSet,
+                            FpsIncrease,
+                            FpsDecrease,
+                            FpsDefault,
+                            BrightnessDefault,
+                        ];
+                        Capability::PixelLedControl {
+                            state,
+                            loop_condition_index,
+                            mode: modes[mode.parse::<usize>().expect("LED control is numeric")],
+                            amount: amount.parse().expect("LED control amount must be a byte"),
+                        }
+                    }
+                    ("animation_control", [mode]) => {
+                        use kll_core::pixel::AnimationControl::*;
+                        let modes = [
+                            PauseResume,
+                            ForwardOne,
+                            Forward,
+                            Stop,
+                            Reset,
+                            WipePause,
+                            Pause,
+                            Clear,
+                        ];
+                        Capability::PixelAnimationControl {
+                            state,
+                            loop_condition_index,
+                            mode: modes
+                                [mode.parse::<usize>().expect("animation control is numeric")],
+                        }
+                    }
+                    ("gamma", [mode]) => Capability::PixelGammaControl {
+                        state,
+                        loop_condition_index,
+                        mode: match *mode {
+                            "0" => kll_core::pixel::GammaControl::Disable,
+                            "1" => kll_core::pixel::GammaControl::Enable,
+                            "2" => kll_core::pixel::GammaControl::Toggle,
+                            _ => panic!("invalid gamma operation {mode}"),
+                        },
+                    },
                     ("storage_control", [mode]) => Capability::StorageControl {
                         state,
                         loop_condition_index,
