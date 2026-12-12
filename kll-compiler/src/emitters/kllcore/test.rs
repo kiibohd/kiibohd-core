@@ -514,3 +514,51 @@ fn normalizes_hid_aliases_and_emits_storage_commands() {
         })
     }));
 }
+
+#[test]
+fn translates_legacy_lighting_controls() {
+    use kll_core::pixel::{AnimationControl, GammaControl, LedControl};
+    use kll_core::Capability;
+
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let parsed = crate::parse(
+        "S1 : ledControl(3,255) + animation_control(4) + gamma(2) + ledControl(1,1);\n",
+    )
+    .unwrap();
+    let mut layer = parsed.into_struct();
+    layer.generate_state_scheduling();
+    let mut actions = layer.keymap[0]
+        .2
+        .iter()
+        .map(|action| action.kll_core_condition(&mut layouts));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelLedControl {
+            mode: LedControl::DisableLeds,
+            amount: 255,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelAnimationControl {
+            mode: AnimationControl::Reset,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelGammaControl {
+            mode: GammaControl::Toggle,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelLedControl {
+            mode: LedControl::BrightnessIncrease,
+            amount: 1,
+            ..
+        })
+    ));
+}

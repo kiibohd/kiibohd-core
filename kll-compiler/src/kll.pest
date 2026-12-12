@@ -44,7 +44,8 @@ kv = { word ~ (":" ~ word)? }
 kvmap = { kv ~ ("," ~ kv)* }
 
 array = { name ~ "[" ~ number? ~ "]" }
-function = { name ~ "(" ~ kvmap? ~ ")" }
+function_args = { kv ~ ("," ~ kv)* }
+function = { name ~ "(" ~ function_args? ~ ")" }
 
 rhs = { value  ~ value* }
 lhs = _{ array | name | string }
