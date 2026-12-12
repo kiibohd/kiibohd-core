@@ -453,3 +453,64 @@ fn resolves_native_default_and_partial_bindings() {
         Err(LayerError::UnknownUsbTrigger(name)) if name == "F"
     ));
 }
+
+#[test]
+fn schedules_shift_chords_in_both_press_orders_and_combined_hid_results() {
+    use crate::types::{ResultType, StateType};
+    let source = "S12 + S13 : Layer[1];\nS20 : U\"A\" + CONS\"VolumeUp\";\n";
+    let mut layers = [crate::parse(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    for code in [12, 13] {
+        // Three press permutations plus the independent release action.
+        assert_eq!(data.layer_lookup_hash[&(0, 1, code)].len(), 4);
+    }
+    let combo_actions: Vec<_> = layers[0]
+        .keymap
+        .iter()
+        .filter(|mapping| {
+            mapping
+                .2
+                .iter()
+                .all(|action| matches!(action.result, ResultType::Output(_)))
+        })
+        .collect();
+    assert_eq!(combo_actions.len(), 2);
+    for (mapping, expected) in combo_actions
+        .into_iter()
+        .zip([StateType::Press, StateType::Release])
+    {
+        assert_eq!(mapping.2.iter().count(), 2);
+        assert!(mapping
+            .2
+            .iter()
+            .all(|action| action.state.as_ref().unwrap().states[0].kind == expected));
+    }
+}
+
+#[test]
+fn normalizes_hid_aliases_and_emits_storage_commands() {
+    use crate::emitters::kllcore::resolve_layers_with_layout;
+    use kll_core::{Capability, CapabilityState, StorageOperation};
+
+    let parse = |src| crate::parse(src).unwrap().into_struct();
+    let base = parse("S82 : U\"P1\";\nS1 : U\"F10\";\n");
+    let partial = parse("U\"Keypad 1\" : U\"LANG1\";\nU\"F10\" : storage_control(2);\n");
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let layout = layouts.get_layout("base/base.json");
+    let mut layers =
+        resolve_layers_with_layout(&base, &Default::default(), &[partial], &layout).unwrap();
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 82)));
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 1)));
+    assert!(data.trigger_result_hash.keys().any(|(_, results)| {
+        results.0.iter().flatten().any(|action| {
+            *action
+                == Capability::StorageControl {
+                    state: CapabilityState::Initial,
+                    loop_condition_index: 0,
+                    operation: StorageOperation::Defaults,
+                }
+        })
+    }));
+}
