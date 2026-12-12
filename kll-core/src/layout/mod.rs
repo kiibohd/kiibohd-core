@@ -209,28 +209,24 @@ impl<
     /// Set layer state
     /// If layer already has the state enable, disable and vice versa
     pub fn set_layer(&mut self, layer: u8, state: layer::State) -> TriggerEvent {
-        // Make sure the layer is valid
-        assert!(
-            (layer as usize) < self.layer.len(),
-            "Invalid layer set: {} {:?}",
-            layer,
-            state,
-        );
+        let previous = self.layer_state(layer);
+        self.set_layer_flag(layer, state, !previous.is_set(state))
+    }
 
-        // Cannot set layer 0
-        assert!(layer != 0, "Cannot change layer 0 state");
-
-        let prev_state = self.layer[layer as usize].state;
-        let entry = &mut self.layer[layer as usize];
+    /// Set or clear a layer flag without toggling it on duplicate transitions.
+    /// Setting the Off flag clears the layer.
+    pub fn set_layer_flag(&mut self, layer: u8, state: layer::State, active: bool) -> TriggerEvent {
+        let prev_state = self.layer_state(layer);
+        let entry = &mut self.layer[usize::from(layer)];
         if state == layer::State::Off {
             entry.state = layer::State::Off;
-        } else if entry.state.is_set(state) {
-            entry.state.remove(state);
-        } else {
+        } else if active {
             entry.state.add(state);
+        } else {
+            entry.state.remove(state);
         }
         let cur_state = entry.state;
-        if !prev_state.active() && !cur_state.active() {
+        if prev_state == cur_state {
             return TriggerEvent::None;
         }
 
@@ -277,6 +273,11 @@ impl<
             layer,
             last_state: 0u32, // Initial events always start at 0
         }
+    }
+
+    fn layer_state(&self, layer: u8) -> layer::State {
+        assert!(layer != 0, "Cannot change layer 0 state");
+        self.layer[usize::from(layer)].state
     }
 
     /// Attempts to lookup a trigger list given a layer and given state

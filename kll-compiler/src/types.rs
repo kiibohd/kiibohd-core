@@ -34,31 +34,75 @@ pub struct Mapping<'a>(pub TriggerList<'a>, pub TriggerMode, pub ResultList<'a>)
 
 impl<'a> Mapping<'a> {
     pub fn implied_state(&self) -> Option<Vec<Self>> {
-        // TODO Handle other combinations of implied state
-        if let Some(triggerlists) = self.0.implied_state() {
-            if let Some(resultlists) = self.2.implied_state() {
-                // TODO Allow for other combinations other than just simple cases
-                if triggerlists.len() == 2 && resultlists.len() == 2 {
-                    Some(vec![
-                        Self(
-                            triggerlists[0].clone(),
-                            self.1.clone(),
-                            resultlists[0].clone(),
-                        ),
-                        Self(
-                            triggerlists[1].clone(),
-                            self.1.clone(),
-                            resultlists[1].clone(),
-                        ),
-                    ])
-                } else {
-                    None
-                }
-            } else {
-                None
+        let [triggers] = self.0 .0.as_slice() else {
+            return None;
+        };
+        if triggers.iter().any(|trigger| trigger.state.is_some()) {
+            return None;
+        }
+
+        let schedule = |triggers: &[Trigger<'a>], states: &[StateType], output_state: StateType| {
+            let triggers = triggers
+                .iter()
+                .zip(states)
+                .map(|(trigger, state)| Trigger {
+                    trigger: trigger.trigger.clone(),
+                    state: Some(StateMap::new(vec![State {
+                        kind: state.clone(),
+                        time: None,
+                    }])),
+                })
+                .collect();
+            let actions = self
+                .2
+                 .0
+                .iter()
+                .map(|combo| {
+                    combo
+                        .iter()
+                        .map(|action| Action {
+                            result: action.result.clone(),
+                            state: action.state.clone().or_else(|| {
+                                Some(StateMap::new(vec![State {
+                                    kind: output_state.clone(),
+                                    time: None,
+                                }]))
+                            }),
+                        })
+                        .collect()
+                })
+                .collect();
+
+            Self(
+                TriggerList(vec![triggers]),
+                self.1.clone(),
+                ResultList(actions),
+            )
+        };
+        use StateType::{Hold, Press, Release};
+        match triggers.as_slice() {
+            [_] => Some(vec![
+                schedule(triggers, &[Press], Press),
+                schedule(triggers, &[Release], Release),
+            ]),
+            [left, right]
+                if matches!(
+                    self.2.0.as_slice(),
+                    [results] if matches!(results.as_slice(), [Action {
+                        result: ResultType::Layer((LayerMode::Normal | LayerMode::Shift, _)),
+                        ..
+                    }])
+                ) =>
+            {
+                Some(vec![
+                    schedule(triggers, &[Press, Press], Press),
+                    schedule(triggers, &[Press, Hold], Press),
+                    schedule(triggers, &[Hold, Press], Press),
+                    schedule(core::slice::from_ref(left), &[Release], Release),
+                    schedule(core::slice::from_ref(right), &[Release], Release),
+                ])
             }
-        } else {
-            None
+            _ => None,
         }
     }
 }
@@ -115,27 +159,6 @@ impl<'a> TriggerList<'a> {
             sequence_buf.push(combo_buf);
         }
         TriggerConditionList(sequence_buf)
-    }
-
-    fn implied_state(&self) -> Option<Vec<Self>> {
-        // TODO
-        // Return permutations of implied TriggerList states
-        // TODO
-        // S1 : U"A"; => S1(P) : U"A"(P); S1(R) : U"A"(R);
-        assert!(
-            self.0.len() == 1,
-            "TriggerList must only have 1 sequence element. (may not be implemented yet)"
-        );
-        assert!(
-            self.0[0].len() == 1,
-            "TriggerList must only have 1 combo element. (feature may not be implemented yet)"
-        );
-        self.0[0][0].implied_state().map(|triggers| {
-            vec![
-                Self(vec![vec![triggers[0].clone()]]),
-                Self(vec![vec![triggers[1].clone()]]),
-            ]
-        })
     }
 }
 
@@ -203,26 +226,6 @@ impl<'a> ResultList<'a> {
             sequence_buf.push(combo_buf);
         }
         ResultCapabilitiesList(sequence_buf)
-    }
-
-    fn implied_state(&self) -> Option<Vec<Self>> {
-        // TODO
-        // Return permutations of implied ResultList states
-        // TODO
-        // S1 : U"A"; => S1(P) : U"A"(P); S1(R) : U"A"(R);
-        assert!(
-            self.0.len() == 1,
-            "ResultList must only have 1 sequence element. (may not be implemented yet)"
-        );
-        assert!(
-            self.0[0].len() == 1,
-            "ResultList must only have 1 combo element. (feature may not be implemented yet)"
-        );
-        let results = self.0[0][0].implied_state().unwrap();
-        Some(vec![
-            Self(vec![vec![results[0].clone()]]),
-            Self(vec![vec![results[1].clone()]]),
-        ])
     }
 }
 
@@ -587,34 +590,6 @@ impl<'a> Trigger<'a> {
             }
         }
     }
-
-    /// Generates state scheduling from implied state
-    /// Converts S1 : U"A"; to (trigger part)
-    ///    S1(P) : U"A"(P);
-    ///    S1(R) : U"A"(R);
-    fn implied_state(&self) -> Option<Vec<Self>> {
-        // No state (implied state), generate new triggers
-        if self.state.is_none() {
-            Some(vec![
-                Self {
-                    trigger: self.trigger.clone(),
-                    state: Some(StateMap::new(vec![State {
-                        kind: StateType::Press,
-                        time: None,
-                    }])),
-                },
-                Self {
-                    trigger: self.trigger.clone(),
-                    state: Some(StateMap::new(vec![State {
-                        kind: StateType::Release,
-                        time: None,
-                    }])),
-                },
-            ])
-        } else {
-            None
-        }
-    }
 }
 
 impl<'a> fmt::Display for Trigger<'a> {
@@ -940,6 +915,16 @@ impl<'a> Action<'a> {
                             mode,
                         }
                     }
+                    ("storage_control", [mode]) => Capability::StorageControl {
+                        state,
+                        loop_condition_index,
+                        operation: match *mode {
+                            "0" => kll_core::StorageOperation::Load,
+                            "1" => kll_core::StorageOperation::Save,
+                            "2" => kll_core::StorageOperation::Defaults,
+                            _ => panic!("invalid storage_control operation {mode}"),
+                        },
+                    },
                     ("releaseUSBKey", [usage]) => {
                         let value = usage.strip_prefix("0x").map_or_else(
                             || usage.parse(),
@@ -972,34 +957,6 @@ impl<'a> Action<'a> {
             _ => {
                 panic!("Incomplete {:?}", self.result);
             }
-        }
-    }
-
-    /// Generates state scheduling from implied state
-    /// Converts S1 : U"A"; to (action/result part)
-    ///    S1(P) : U"A"(P);
-    ///    S1(R) : U"A"(R);
-    fn implied_state(&self) -> Option<Vec<Self>> {
-        // No state (implied state), generate new actions
-        if self.state.is_none() {
-            Some(vec![
-                Self {
-                    result: self.result.clone(),
-                    state: Some(StateMap::new(vec![State {
-                        kind: StateType::Press,
-                        time: None,
-                    }])),
-                },
-                Self {
-                    result: self.result.clone(),
-                    state: Some(StateMap::new(vec![State {
-                        kind: StateType::Release,
-                        time: None,
-                    }])),
-                },
-            ])
-        } else {
-            None
         }
     }
 }
