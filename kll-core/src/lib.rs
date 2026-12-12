@@ -1489,7 +1489,7 @@ pub enum TriggerCondition {
         /// Scanning loop condition (number of scanning loops attached to state condition)
         /// Lookup index
         loop_condition_index: u16,
-        /// Rotation direction (-1,+1)
+        /// Rotation event value, such as an encoder delta or a virtual position.
         position: i8,
     } = 13,
 }
@@ -1601,6 +1601,22 @@ impl TriggerCondition {
                     Vote::Insufficient
                 }
             }
+            TriggerCondition::Rotation {
+                position,
+                loop_condition_index,
+                ..
+            } => match event {
+                TriggerEvent::Rotation {
+                    position: actual,
+                    last_state,
+                    ..
+                } if actual == *position
+                    && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
+                {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
             _ => {
                 panic!("Unknown condition! Please fix.");
             }
