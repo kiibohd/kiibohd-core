@@ -489,6 +489,27 @@ pub struct Trigger<'a> {
     pub state: Option<StateMap>,
 }
 
+fn single_layer(indices: &[Index]) -> u8 {
+    let [index] = indices else {
+        panic!("a layer entry requires exactly one layer");
+    };
+    assert_eq!(index.start, index.end, "layer ranges require expansion");
+    let layer = u8::try_from(index.start).expect("layer index exceeds 255");
+    assert_ne!(layer, 0, "layer zero is always active");
+    layer
+}
+
+impl LayerMode {
+    fn runtime_state(&self) -> kll_core::layer::State {
+        use kll_core::layer::State;
+        match self {
+            Self::Normal | Self::Shift => State::Shift,
+            Self::Latch => State::Latch,
+            Self::Lock => State::Lock,
+        }
+    }
+}
+
 impl<'a> Trigger<'a> {
     /// Converts to a kll-core TriggerCondition
     ///
@@ -524,15 +545,20 @@ impl<'a> Trigger<'a> {
                     _ => kll_core::TriggerCondition::None,
                 }
             }
-            TriggerType::Layer((_mode, _indices)) => {
-                panic!("Missing Layer");
-                /*
+            TriggerType::Layer((mode, indices)) => {
+                use kll_core::trigger::{Aodo, LayerState};
+                let state = match self.state.as_ref().unwrap().states[0].kind {
+                    StateType::Press | StateType::Activate => Aodo::Activate,
+                    StateType::Hold | StateType::On => Aodo::On,
+                    StateType::Release | StateType::Deactivate => Aodo::Deactivate,
+                    StateType::Off | StateType::Unpressed => Aodo::Off,
+                    ref state => panic!("unsupported layer trigger state {state:?}"),
+                };
                 kll_core::TriggerCondition::Layer {
-                    state: kll_core::trigger::LayerState::ShiftActivate, // TODO compute
-                    loop_condition_index: 0,                             // TODO
-                    layer: 0,                                            // TODO
+                    state: LayerState::from_layer(mode.runtime_state(), state),
+                    loop_condition_index: 0,
+                    layer: single_layer(indices),
                 }
-                */
             }
             TriggerType::Indicator(_indices) => {
                 panic!("Missing indicator");
@@ -843,7 +869,7 @@ impl<'a> Action<'a> {
         assert!(self.state.is_some(), "state *must* be defined, use generate_state_scheduling() to convert implied state into implicit state.");
         assert!(self.state.as_ref().unwrap().states.len() == 1, "StateMap *must* only have a single state defined, need to expand into a sequence first.");
 
-        use kll_core::{hid, kll_hid, layer, Capability};
+        use kll_core::{hid, kll_hid, Capability};
 
         let capability_state = || {
             self.state.as_ref().unwrap().states[0]
@@ -885,24 +911,12 @@ impl<'a> Action<'a> {
                     },
                 }
             }
-            ResultType::Layer((mode, indices)) => {
-                let state = capability_state();
-                let [index] = indices.as_slice() else {
-                    panic!("a layer capability requires exactly one layer");
-                };
-                assert_eq!(index.start, index.end, "layer ranges require expansion");
-                let layer_state = match mode {
-                    LayerMode::Normal | LayerMode::Shift => layer::State::Shift,
-                    LayerMode::Latch => layer::State::Latch,
-                    LayerMode::Lock => layer::State::Lock,
-                };
-                Capability::LayerState {
-                    state,
-                    loop_condition_index: 0,
-                    layer: u8::try_from(index.start).expect("layer index exceeds 255"),
-                    layer_state,
-                }
-            }
+            ResultType::Layer((mode, indices)) => Capability::LayerState {
+                state: capability_state(),
+                loop_condition_index: 0,
+                layer: single_layer(indices),
+                layer_state: mode.runtime_state(),
+            },
             ResultType::Animation(_animation_result) => {
                 panic!("Incomplete {:?}", self.result);
             }

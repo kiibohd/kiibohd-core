@@ -5,7 +5,7 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
-use crate::types::{Key, ResultCapabilitiesList, TriggerConditionList, TriggerType};
+use crate::types::{ResultCapabilitiesList, TriggerConditionList};
 use crate::{KllGroups, KllState};
 use layouts_rs::Layouts;
 use log::*;
@@ -98,24 +98,14 @@ impl<'a> KllCoreData<'a> {
                     trigger_result_hash[&(trigger_condition_guide, result_capability_guide)];
 
                 for trigger in trigger_list.iter() {
-                    // Determine type and index
-                    // TODO - Determine Type (Switch type vs Analog)
-                    let (index_type, index) = match &trigger.trigger {
-                        TriggerType::Key(key) => {
-                            // TODO Determine type
-                            let index_type: u8 = 1;
-                            let index: u16 = match key {
-                                Key::Scancode(index) => *index as u16,
-                                _ => {
-                                    panic!("{} Not implemented yet", key);
-                                }
-                            };
-                            (index_type, index)
-                        }
-                        _ => {
-                            panic!("{} Not implemented yet", trigger.trigger);
-                        }
-                    };
+                    let condition = trigger.kll_core_condition();
+                    assert_ne!(
+                        condition,
+                        kll_core::TriggerCondition::None,
+                        "unresolved trigger {}",
+                        trigger.trigger
+                    );
+                    let (index_type, index) = (u8::from(condition), condition.index());
                     layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
                         .and_modify(|e| e.push(trigger_result_pos as u16))

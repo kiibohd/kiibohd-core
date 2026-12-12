@@ -356,3 +356,60 @@ fn emits_kira_layer_and_maintenance_actions() {
         );
     }
 }
+
+#[test]
+fn emits_and_evaluates_layer_transition_guides() {
+    use kll_core::{trigger::LayerState, TriggerCondition, TriggerEvent, Vote};
+
+    let source = "S1 : Layer[2];\nLayer[2] : releaseUSBKey(0xE4);\n";
+    let mut layers = [crate::parse(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(
+        data.layer_lookup_hash.contains_key(&(0, 1, 1)),
+        "{:?}",
+        data.layer_lookup_hash
+    );
+
+    let condition = TriggerCondition::Layer {
+        state: LayerState::ShiftActivate,
+        loop_condition_index: 0,
+        layer: 2,
+    };
+    assert!(data
+        .layer_lookup_hash
+        .contains_key(&(0, u8::from(condition), 2)));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftActivate,
+                layer: 2,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Positive
+    ));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftDeactivate,
+                layer: 2,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftActivate,
+                layer: 3,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Insufficient
+    ));
+}
