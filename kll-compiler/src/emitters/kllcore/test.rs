@@ -413,3 +413,43 @@ fn emits_and_evaluates_layer_transition_guides() {
         Vote::Insufficient
     ));
 }
+
+#[test]
+fn resolves_native_default_and_partial_bindings() {
+    use crate::emitters::kllcore::{resolve_layers, LayerError};
+
+    let parse = |text| crate::parse(text).unwrap().into_struct();
+    let base = parse("S1 : U\"A\";\nS2 : U\"B\";\n");
+    let default = parse("U\"A\" : U\"C\";\n");
+    let partial = parse("U\"B\" : U\"D\";\n");
+    let mut layers = resolve_layers(&base, &default, &[partial]).unwrap();
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(data.layer_lookup_hash.contains_key(&(0, 1, 1)));
+    assert!(data.layer_lookup_hash.contains_key(&(0, 1, 2)));
+    assert!(!data.layer_lookup_hash.contains_key(&(1, 1, 1)));
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 2)));
+    use crate::types::{Key, ResultType};
+    assert!(layers[0]
+        .result_lists()
+        .flat_map(|results| results.iter())
+        .any(|action| action.result == ResultType::Output(Key::Usb("C"))));
+
+    let with_overlays = parse("U\"A\" :+ U\"C\";\nU\"A\" :- U\"A\";\n");
+    let layers = resolve_layers(&base, &with_overlays, &[]).unwrap();
+    assert!(!layers[0]
+        .actions()
+        .any(|action| action.result == ResultType::Output(Key::Usb("A"))));
+
+    let unsupported = parse("U\"A\" :: U\"D\";\n");
+    assert!(matches!(
+        resolve_layers(&base, &unsupported, &[]),
+        Err(LayerError::UnsupportedBinding(_))
+    ));
+
+    let nonexistent = parse("U\"F\" : U\"D\";\n");
+    assert!(matches!(
+        resolve_layers(&base, &nonexistent, &[]),
+        Err(LayerError::UnknownUsbTrigger(name)) if name == "F"
+    ));
+}

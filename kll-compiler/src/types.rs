@@ -73,7 +73,7 @@ impl<'a> fmt::Display for Mapping<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TriggerConditionList(pub Vec<Vec<kll_core::TriggerCondition>>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriggerList<'a>(pub Vec<Vec<Trigger<'a>>>);
 
 impl<'a> TriggerList<'a> {
@@ -161,7 +161,7 @@ impl<'a> fmt::Display for TriggerList<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ResultCapabilitiesList(pub Vec<Vec<kll_core::Capability>>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultList<'a>(pub Vec<Vec<Action<'a>>>);
 
 impl<'a> ResultList<'a> {
