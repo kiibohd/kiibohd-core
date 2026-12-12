@@ -843,13 +843,17 @@ impl<'a> Action<'a> {
         assert!(self.state.is_some(), "state *must* be defined, use generate_state_scheduling() to convert implied state into implicit state.");
         assert!(self.state.as_ref().unwrap().states.len() == 1, "StateMap *must* only have a single state defined, need to expand into a sequence first.");
 
-        let layout = layouts.get_layout("base/base.json");
+        use kll_core::{hid, kll_hid, layer, Capability};
+
+        let capability_state = || {
+            self.state.as_ref().unwrap().states[0]
+                .kind
+                .capability_state()
+        };
         match &self.result {
             ResultType::Output(key) => {
-                use kll_core::{kll_hid, Capability};
-                let state = self.state.as_ref().unwrap().states[0]
-                    .kind
-                    .capability_state();
+                let state = capability_state();
+                let layout = layouts.get_layout("base/base.json");
                 let usage = || {
                     key.value(&layout)
                         .and_then(|usage| u16::try_from(usage).ok())
@@ -881,14 +885,65 @@ impl<'a> Action<'a> {
                     },
                 }
             }
-            ResultType::Layer((_mode, _indices)) => {
-                panic!("Incomplete {:?}", self.result);
+            ResultType::Layer((mode, indices)) => {
+                let state = capability_state();
+                let [index] = indices.as_slice() else {
+                    panic!("a layer capability requires exactly one layer");
+                };
+                assert_eq!(index.start, index.end, "layer ranges require expansion");
+                let layer_state = match mode {
+                    LayerMode::Normal | LayerMode::Shift => layer::State::Shift,
+                    LayerMode::Latch => layer::State::Latch,
+                    LayerMode::Lock => layer::State::Lock,
+                };
+                Capability::LayerState {
+                    state,
+                    loop_condition_index: 0,
+                    layer: u8::try_from(index.start).expect("layer index exceeds 255"),
+                    layer_state,
+                }
             }
             ResultType::Animation(_animation_result) => {
                 panic!("Incomplete {:?}", self.result);
             }
-            ResultType::Capability((_capability, _state)) => {
-                panic!("Incomplete {:?}", self.result);
+            ResultType::Capability((capability, _)) => {
+                let state = capability_state();
+                let loop_condition_index = 0;
+                match (capability.function, capability.args.as_slice()) {
+                    ("flashMode", []) => Capability::McuFlashMode {
+                        state,
+                        loop_condition_index,
+                    },
+                    (name @ ("kbdProtocolBoot" | "kbdProtocolNKRO" | "toggleKbdProtocol"), []) => {
+                        let mode = match name {
+                            "kbdProtocolBoot" => hid::Protocol::Boot,
+                            "kbdProtocolNKRO" => hid::Protocol::Application,
+                            _ => hid::Protocol::Toggle,
+                        };
+                        Capability::HidProtocol {
+                            state,
+                            loop_condition_index,
+                            mode,
+                        }
+                    }
+                    ("releaseUSBKey", [usage]) => {
+                        let value = usage.strip_prefix("0x").map_or_else(
+                            || usage.parse(),
+                            |digits| u16::from_str_radix(digits, 16),
+                        );
+                        let id = value
+                            .ok()
+                            .and_then(kll_hid::Keyboard::from_usage)
+                            .unwrap_or_else(|| panic!("invalid keyboard usage {usage}"));
+                        Capability::HidKeyboardState {
+                            state,
+                            loop_condition_index,
+                            id,
+                            key_state: hid::State::Inactive,
+                        }
+                    }
+                    _ => panic!("unsupported capability {capability}"),
+                }
             }
             ResultType::Text(_text) => {
                 panic!("Incomplete {:?}", self.result);

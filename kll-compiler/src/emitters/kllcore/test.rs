@@ -286,3 +286,73 @@ fn lowers_consumer_and_system_usages_to_their_own_hid_pages() {
         }
     );
 }
+
+#[test]
+fn emits_kira_layer_and_maintenance_actions() {
+    use crate::types::{
+        Action, Capability as Declaration, LayerMode, ResultType, State, StateMap, StateType,
+    };
+    use kll_core::{hid, kll_hid, layer, Capability, CapabilityState};
+
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let pressed = |result| Action {
+        result,
+        state: Some(StateMap::new(vec![State {
+            kind: StateType::Press,
+            time: None,
+        }])),
+    };
+    let declaration = |name, args| ResultType::Capability((Declaration::new(name, args), None));
+    for (name, mode) in [
+        ("kbdProtocolBoot", hid::Protocol::Boot),
+        ("kbdProtocolNKRO", hid::Protocol::Application),
+        ("toggleKbdProtocol", hid::Protocol::Toggle),
+    ] {
+        assert_eq!(
+            pressed(declaration(name, vec![])).kll_core_condition(&mut layouts),
+            Capability::HidProtocol {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                mode
+            }
+        );
+    }
+    assert_eq!(
+        pressed(declaration("flashMode", vec![])).kll_core_condition(&mut layouts),
+        Capability::McuFlashMode {
+            state: CapabilityState::Initial,
+            loop_condition_index: 0
+        }
+    );
+    for usage in ["0xE4", "228"] {
+        assert_eq!(
+            pressed(declaration("releaseUSBKey", vec![usage])).kll_core_condition(&mut layouts),
+            Capability::HidKeyboardState {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                id: kll_hid::Keyboard::from_usage(0xe4).unwrap(),
+                key_state: hid::State::Inactive,
+            }
+        );
+    }
+    for (mode, layer_state) in [
+        (LayerMode::Normal, layer::State::Shift),
+        (LayerMode::Shift, layer::State::Shift),
+        (LayerMode::Latch, layer::State::Latch),
+        (LayerMode::Lock, layer::State::Lock),
+    ] {
+        assert_eq!(
+            pressed(ResultType::Layer((
+                mode,
+                core::iter::once(std::ops::Range { start: 2, end: 2 }).collect()
+            )))
+            .kll_core_condition(&mut layouts),
+            Capability::LayerState {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                layer: 2,
+                layer_state
+            }
+        );
+    }
+}
