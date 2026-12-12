@@ -5,10 +5,14 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
-use crate::types::{Key, ResultCapabilitiesList, TriggerConditionList, TriggerType};
+use crate::types::{
+    Key, Mapping, ResultCapabilitiesList, TriggerConditionList, TriggerList, TriggerMode,
+    TriggerType,
+};
 use crate::{KllGroups, KllState};
 use layouts_rs::Layouts;
 use log::*;
+use object_merge::Merge;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::fs::File;
 use std::io::prelude::*;
@@ -98,24 +102,14 @@ impl<'a> KllCoreData<'a> {
                     trigger_result_hash[&(trigger_condition_guide, result_capability_guide)];
 
                 for trigger in trigger_list.iter() {
-                    // Determine type and index
-                    // TODO - Determine Type (Switch type vs Analog)
-                    let (index_type, index) = match &trigger.trigger {
-                        TriggerType::Key(key) => {
-                            // TODO Determine type
-                            let index_type: u8 = 1;
-                            let index: u16 = match key {
-                                Key::Scancode(index) => *index as u16,
-                                _ => {
-                                    panic!("{} Not implemented yet", key);
-                                }
-                            };
-                            (index_type, index)
-                        }
-                        _ => {
-                            panic!("{} Not implemented yet", trigger.trigger);
-                        }
-                    };
+                    let condition = trigger.kll_core_condition();
+                    assert_ne!(
+                        condition,
+                        kll_core::TriggerCondition::None,
+                        "unresolved trigger {}",
+                        trigger.trigger
+                    );
+                    let (index_type, index) = (u8::from(condition), condition.index());
                     layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
                         .and_modify(|e| e.push(trigger_result_pos as u16))
@@ -126,7 +120,9 @@ impl<'a> KllCoreData<'a> {
         trace!("layer_lookup_hash: {:?}", layer_lookup_hash);
 
         // After generating the layer lookup hash generate the binary form
-        for ((layer, index_type, index), triggers) in &layer_lookup_hash {
+        let mut entries: Vec<_> = layer_lookup_hash.iter().collect();
+        entries.sort_unstable_by_key(|(key, _)| **key);
+        for ((layer, index_type, index), triggers) in entries {
             raw_layer_lookup.push(*layer);
             raw_layer_lookup.push(*index_type);
             raw_layer_lookup.append(&mut Vec::from(index.to_le_bytes()));
@@ -214,6 +210,72 @@ pub const LAYER_LOOKUP: &[u8] = &[{}];
 pub enum Error {
     ParsingError,
     UnknownError,
+}
+
+/// Resolve layout bindings against the physical base map before native emission.
+/// Each partial entry is one inherited layer. Unmapped keys remain absent from
+/// the partial table so the runtime can fall through to the default layer.
+pub fn resolve_layers<'a>(
+    base: &KllState<'a>,
+    default: &KllState<'a>,
+    partials: &[KllState<'a>],
+) -> Result<Vec<KllState<'a>>, LayerError> {
+    let scancodes = base.scancode_map();
+    let resolve = |triggers: &mut TriggerList<'a>| -> Result<(), LayerError> {
+        for trigger in triggers.0.iter_mut().flatten() {
+            if let TriggerType::Key(Key::Usb(name)) = trigger.trigger {
+                let code = scancodes
+                    .get(name)
+                    .ok_or_else(|| LayerError::UnknownUsbTrigger(name.to_owned()))?;
+                trigger.trigger = TriggerType::Key(Key::Scancode(*code));
+            }
+        }
+        Ok(())
+    };
+
+    let mut layers = Vec::with_capacity(1 + partials.len());
+    let mut default_layer = base.clone();
+    default_layer.merge(default);
+    default_layer.keymap = base.keymap.clone();
+    overlay(&mut default_layer.keymap, &default.keymap, &resolve)?;
+    for partial in partials {
+        let mut partial_layer = partial.clone();
+        partial_layer.keymap.clear();
+        overlay(&mut partial_layer.keymap, &partial.keymap, &resolve)?;
+        layers.push(partial_layer);
+    }
+    layers.insert(0, default_layer);
+    Ok(layers)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayerError {
+    UnknownUsbTrigger(String),
+    UnsupportedBinding(TriggerMode),
+}
+
+fn overlay<'a>(
+    target: &mut Vec<Mapping<'a>>,
+    source: &[Mapping<'a>],
+    resolve: &impl Fn(&mut TriggerList<'a>) -> Result<(), LayerError>,
+) -> Result<(), LayerError> {
+    for mapping in source {
+        let mut mapping = mapping.clone();
+        resolve(&mut mapping.0)?;
+        match mapping.1 {
+            TriggerMode::Replace => {
+                target.retain(|existing| existing.0 != mapping.0);
+            }
+            TriggerMode::Remove => {
+                target.retain(|existing| existing.0 != mapping.0 || existing.2 != mapping.2);
+                continue;
+            }
+            TriggerMode::Add => {}
+            unsupported => return Err(LayerError::UnsupportedBinding(unsupported)),
+        }
+        target.push(mapping);
+    }
+    Ok(())
 }
 
 pub fn verify(_groups: &KllGroups) -> Result<(), Error> {

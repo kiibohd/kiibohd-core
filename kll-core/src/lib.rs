@@ -1174,6 +1174,24 @@ pub mod trigger {
         pub fn from_layer(layer_state: layer::State, activity_state: Aodo) -> Self {
             LayerState::from_u32(((layer_state as u32) << 4) | activity_state as u32).unwrap()
         }
+
+        /// Compare one layer transition against a condition using the scan clock.
+        pub fn compare(self, cond_time: u32, event_state: Self, event_time: u32) -> Vote {
+            if self == Self::Passthrough {
+                return Vote::Positive;
+            }
+            if self != event_state {
+                return Vote::Insufficient;
+            }
+            // Activity shares the PHRO timing rules in its low nibble.
+            let activity = match (self as u8) & 0x0f {
+                1 => Phro::Press,
+                2 => Phro::Hold,
+                3 => Phro::Release,
+                _ => Phro::Off,
+            };
+            activity.compare(cond_time, activity, event_time)
+        }
     }
 }
 
@@ -1525,6 +1543,26 @@ impl TriggerCondition {
                     state.compare(
                         loop_condition_lookup[*loop_condition_index as usize],
                         e_state,
+                        last_state,
+                    )
+                } else {
+                    Vote::Insufficient
+                }
+            }
+            TriggerCondition::Layer {
+                state,
+                loop_condition_index,
+                ..
+            } => {
+                if let TriggerEvent::Layer {
+                    state: event_state,
+                    last_state,
+                    ..
+                } = event
+                {
+                    state.compare(
+                        loop_condition_lookup[*loop_condition_index as usize],
+                        event_state,
                         last_state,
                     )
                 } else {

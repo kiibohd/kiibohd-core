@@ -286,3 +286,170 @@ fn lowers_consumer_and_system_usages_to_their_own_hid_pages() {
         }
     );
 }
+
+#[test]
+fn emits_kira_layer_and_maintenance_actions() {
+    use crate::types::{
+        Action, Capability as Declaration, LayerMode, ResultType, State, StateMap, StateType,
+    };
+    use kll_core::{hid, kll_hid, layer, Capability, CapabilityState};
+
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let pressed = |result| Action {
+        result,
+        state: Some(StateMap::new(vec![State {
+            kind: StateType::Press,
+            time: None,
+        }])),
+    };
+    let declaration = |name, args| ResultType::Capability((Declaration::new(name, args), None));
+    for (name, mode) in [
+        ("kbdProtocolBoot", hid::Protocol::Boot),
+        ("kbdProtocolNKRO", hid::Protocol::Application),
+        ("toggleKbdProtocol", hid::Protocol::Toggle),
+    ] {
+        assert_eq!(
+            pressed(declaration(name, vec![])).kll_core_condition(&mut layouts),
+            Capability::HidProtocol {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                mode
+            }
+        );
+    }
+    assert_eq!(
+        pressed(declaration("flashMode", vec![])).kll_core_condition(&mut layouts),
+        Capability::McuFlashMode {
+            state: CapabilityState::Initial,
+            loop_condition_index: 0
+        }
+    );
+    for usage in ["0xE4", "228"] {
+        assert_eq!(
+            pressed(declaration("releaseUSBKey", vec![usage])).kll_core_condition(&mut layouts),
+            Capability::HidKeyboardState {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                id: kll_hid::Keyboard::from_usage(0xe4).unwrap(),
+                key_state: hid::State::Inactive,
+            }
+        );
+    }
+    for (mode, layer_state) in [
+        (LayerMode::Normal, layer::State::Shift),
+        (LayerMode::Shift, layer::State::Shift),
+        (LayerMode::Latch, layer::State::Latch),
+        (LayerMode::Lock, layer::State::Lock),
+    ] {
+        assert_eq!(
+            pressed(ResultType::Layer((
+                mode,
+                core::iter::once(std::ops::Range { start: 2, end: 2 }).collect()
+            )))
+            .kll_core_condition(&mut layouts),
+            Capability::LayerState {
+                state: CapabilityState::Initial,
+                loop_condition_index: 0,
+                layer: 2,
+                layer_state
+            }
+        );
+    }
+}
+
+#[test]
+fn emits_and_evaluates_layer_transition_guides() {
+    use kll_core::{trigger::LayerState, TriggerCondition, TriggerEvent, Vote};
+
+    let source = "S1 : Layer[2];\nLayer[2] : releaseUSBKey(0xE4);\n";
+    let mut layers = [crate::parse(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(
+        data.layer_lookup_hash.contains_key(&(0, 1, 1)),
+        "{:?}",
+        data.layer_lookup_hash
+    );
+
+    let condition = TriggerCondition::Layer {
+        state: LayerState::ShiftActivate,
+        loop_condition_index: 0,
+        layer: 2,
+    };
+    assert!(data
+        .layer_lookup_hash
+        .contains_key(&(0, u8::from(condition), 2)));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftActivate,
+                layer: 2,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Positive
+    ));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftDeactivate,
+                layer: 2,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        condition.evaluate(
+            TriggerEvent::Layer {
+                state: LayerState::ShiftActivate,
+                layer: 3,
+                last_state: 0
+            },
+            &[0]
+        ),
+        Vote::Insufficient
+    ));
+}
+
+#[test]
+fn resolves_native_default_and_partial_bindings() {
+    use crate::emitters::kllcore::{resolve_layers, LayerError};
+
+    let parse = |text| crate::parse(text).unwrap().into_struct();
+    let base = parse("S1 : U\"A\";\nS2 : U\"B\";\n");
+    let default = parse("U\"A\" : U\"C\";\n");
+    let partial = parse("U\"B\" : U\"D\";\n");
+    let mut layers = resolve_layers(&base, &default, &[partial]).unwrap();
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(data.layer_lookup_hash.contains_key(&(0, 1, 1)));
+    assert!(data.layer_lookup_hash.contains_key(&(0, 1, 2)));
+    assert!(!data.layer_lookup_hash.contains_key(&(1, 1, 1)));
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 2)));
+    use crate::types::{Key, ResultType};
+    assert!(layers[0]
+        .result_lists()
+        .flat_map(|results| results.iter())
+        .any(|action| action.result == ResultType::Output(Key::Usb("C"))));
+
+    let with_overlays = parse("U\"A\" :+ U\"C\";\nU\"A\" :- U\"A\";\n");
+    let layers = resolve_layers(&base, &with_overlays, &[]).unwrap();
+    assert!(!layers[0]
+        .actions()
+        .any(|action| action.result == ResultType::Output(Key::Usb("A"))));
+
+    let unsupported = parse("U\"A\" :: U\"D\";\n");
+    assert!(matches!(
+        resolve_layers(&base, &unsupported, &[]),
+        Err(LayerError::UnsupportedBinding(_))
+    ));
+
+    let nonexistent = parse("U\"F\" : U\"D\";\n");
+    assert!(matches!(
+        resolve_layers(&base, &nonexistent, &[]),
+        Err(LayerError::UnknownUsbTrigger(name)) if name == "F"
+    ));
+}
