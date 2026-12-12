@@ -562,3 +562,41 @@ fn translates_legacy_lighting_controls() {
         })
     ));
 }
+
+#[test]
+fn emits_and_votes_on_factory_rotation_positions() {
+    use kll_core::{Capability, CapabilityState, TriggerCondition, TriggerEvent, Vote};
+
+    let source = "S1 : rotate(6, 1);\nT[21,6](4) : ledControl(1,15);\n";
+    let mut layer = crate::parse(source).unwrap().into_struct();
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(core::slice::from_mut(&mut layer), &mut layouts);
+    let rotation = TriggerCondition::Rotation {
+        index: 6,
+        position: 4,
+        loop_condition_index: 0,
+    };
+    assert_eq!(data.layer_lookup_hash[&(0, u8::from(rotation), 6)].len(), 1);
+    assert!(data.trigger_result_hash.keys().any(|(_, results)| {
+        results.0.iter().flatten().any(|action| {
+            *action
+                == Capability::Rotate {
+                    state: CapabilityState::Initial,
+                    loop_condition_index: 0,
+                    index: 6,
+                    increment: 1,
+                }
+        })
+    }));
+    for (position, matches) in [(3, false), (4, true), (5, false)] {
+        let event = TriggerEvent::Rotation {
+            index: 6,
+            position,
+            last_state: 0,
+        };
+        assert_eq!(
+            matches!(rotation.evaluate(event, &[0]), Vote::Positive),
+            matches
+        );
+    }
+}

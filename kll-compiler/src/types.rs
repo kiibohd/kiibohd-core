@@ -81,6 +81,10 @@ impl<'a> Mapping<'a> {
         };
         use StateType::{Hold, Press, Release};
         match triggers.as_slice() {
+            [Trigger {
+                trigger: TriggerType::Generic((21, _, Some(_))),
+                ..
+            }] => Some(vec![schedule(triggers, &[Press], Press)]),
             [_] => Some(vec![
                 schedule(triggers, &[Press], Press),
                 schedule(triggers, &[Release], Release),
@@ -573,6 +577,13 @@ impl<'a> Trigger<'a> {
                 }
                 */
             }
+            TriggerType::Generic((21, index, Some(position))) => {
+                kll_core::TriggerCondition::Rotation {
+                    index: u8::try_from(*index).expect("rotation index exceeds 255"),
+                    position: i8::try_from(*position).expect("rotation position exceeds 127"),
+                    loop_condition_index: 0,
+                }
+            }
             TriggerType::Generic((_bank, _index, _param)) => {
                 panic!("Missing Generic");
                 // TODO
@@ -966,6 +977,14 @@ impl<'a> Action<'a> {
                             "2" => kll_core::pixel::GammaControl::Toggle,
                             _ => panic!("invalid gamma operation {mode}"),
                         },
+                    },
+                    ("rotate", [index, increment]) => Capability::Rotate {
+                        state,
+                        loop_condition_index,
+                        index: index.parse().expect("rotation index must be a byte"),
+                        increment: increment
+                            .parse()
+                            .expect("rotation increment must be a signed byte"),
                     },
                     ("storage_control", [mode]) => Capability::StorageControl {
                         state,
