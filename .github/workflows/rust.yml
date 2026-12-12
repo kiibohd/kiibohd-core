@@ -43,6 +43,7 @@ jobs:
       - uses: cargo-bins/cargo-binstall@v1.29.0
       - run: cargo binstall --no-confirm cargo-llvm-cov
       - run: cargo test --locked -p kll-core
+      - run: cargo llvm-cov --locked -p is31fl3733 --lib --ignore-filename-regex 'tests.rs$' --fail-under-lines 80
       - run: cargo llvm-cov --locked -p kiibohd-hid-io --no-default-features --lib --fail-under-lines 76
       - run: cargo check --locked -p kiibohd-hid-io --no-default-features --target thumbv7em-none-eabi
       - working-directory: kll-compiler

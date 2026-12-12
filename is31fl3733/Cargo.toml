@@ -1,0 +1,10 @@
+[package]
+name = "is31fl3733"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Asynchronous IS31FL3733 LED matrix driver"
+repository = "https://github.com/kiibohd/kiibohd-core"
+
+[dependencies]
+embedded-hal-async = "1"

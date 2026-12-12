@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "is31fl3733",
   "is31fl3743b",
   "kiibohd-hall-effect",
   "kiibohd-hall-effect-keyscanning",

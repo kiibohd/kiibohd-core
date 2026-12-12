@@ -149,6 +149,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
+
+[[package]]
+name = "embedded-hal-async"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c4c685bbef7fe13c3c6dd4da26841ed3980ef33e841cddfa15ce8a8fb3f1884"
+dependencies = [
+ "embedded-hal 1.0.0",
+]
+
+[[package]]
 name = "encode_unicode"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -295,11 +310,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "is31fl3733"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal-async",
+]
+
+[[package]]
 name = "is31fl3743b"
 version = "0.1.4"
 dependencies = [
  "defmt 0.3.101",
- "embedded-hal",
+ "embedded-hal 0.2.7",
  "heapless",
  "nb 1.1.0",
 ]
@@ -330,7 +352,7 @@ dependencies = [
 name = "kiibohd-hall-effect-keyscanning"
 version = "0.2.1"
 dependencies = [
- "embedded-hal",
+ "embedded-hal 0.2.7",
  "heapless",
  "kiibohd-hall-effect",
  "kiibohd-keyscanning",
@@ -354,7 +376,7 @@ name = "kiibohd-keyscanning"
 version = "0.1.5"
 dependencies = [
  "defmt 0.3.101",
- "embedded-hal",
+ "embedded-hal 0.2.7",
  "heapless",
  "kll-core",
 ]
