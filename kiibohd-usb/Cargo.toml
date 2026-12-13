@@ -1,6 +1,6 @@
 [package]
 name = "kiibohd-usb"
-version = "0.1.7"
+version = "0.2.0"
 authors = ["Jacob Alexander <haata@kiibohd.com>"]
 edition = "2021"
 description = "Kiibohd USB HID Interface"
@@ -10,13 +10,14 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/kiibohd/kiibohd-core"
 
 [dependencies]
-defmt = { version = "0.3", optional = true }
+defmt = { version = "1", optional = true }
 heapless = { version = "0.7" }
 kiibohd-hid-io = { version = "0.1.7", path = "../kiibohd-hid-io", optional = true }
 kll-core = { version = "0.1.9", path = "../kll-core", optional = true }
 log = { version = "^0.4", default-features = false }
-usb-device = { version = "0.2.9" }
-usbd-hid = { version = "0.6.1" }
+usb-device = "0.3.3"
+# Packed bitmap serialization from twitchyliquid64/usbd-hid#94.
+usbd-hid = { git = "https://github.com/twitchyliquid64/usbd-hid", rev = "f0753348985ebea21971d8480e0140d89dd31162" }
 
 [dev-dependencies]
 # NOTE: Enable this is you need to debug unit tests further
