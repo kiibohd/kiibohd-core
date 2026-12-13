@@ -13,7 +13,6 @@ categories = ["embedded", "no-std"]
 alphanumeric-sort   = "1.5"
 clap                = { version = "3.2", features = ["derive"] }
 derive-object-merge = "0.1.0-alpha1"
-enum-utils          = "0.1"
 kll-core            = { version = "0.1.9", path = "../kll-core" }
 layouts-rs          = { version = "0.1.1", path = "../layouts-rs" }
 log                 = { version = "0.4" }
@@ -21,6 +20,7 @@ object-merge        = "0.1.0-alpha1"
 pest                = { version = "2.6", features = ["pretty-print"] }
 pest_consume        = "1.1"
 pest_derive         = "2.6"
+serde_json          = "1"
 
 
 [dev-dependencies]

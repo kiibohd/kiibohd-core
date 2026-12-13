@@ -20,6 +20,8 @@ use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
 
+mod events;
+mod schedule;
 mod test;
 
 /// Key: (trigger_condition_guide, result_capability_guide)
@@ -39,11 +41,29 @@ pub struct KllCoreData<'a> {
     pub result_guides: Vec<u8>,
     pub trigger_result_map: Vec<u16>,
     pub raw_layer_lookup: Vec<u8>,
+    pub loop_condition_lookup: Vec<u32>,
+    pub animation_names: Vec<&'a str>,
 }
 
 impl<'a> KllCoreData<'a> {
     /// Given KllState layers, generate datastructures for kll-core
     pub fn new(layers: &mut [KllState<'a>], layouts: &mut Layouts) -> Self {
+        Self::try_new(layers, layouts).expect("compile KLL layer tables")
+    }
+
+    pub fn try_new(layers: &mut [KllState<'a>], layouts: &mut Layouts) -> std::io::Result<Self> {
+        let mut tick_table = schedule::TickTable::new(layers.first())?;
+        let animation_names = events::resolve_animations(layers)?;
+        let has_named_led = layers.iter().any(|layer| {
+            layer
+                .triggers()
+                .any(|trigger| matches!(trigger.trigger, TriggerType::NamedIndicator(_)))
+        });
+        let led_layout = if has_named_led {
+            layouts.get_layout("base/base.json")
+        } else {
+            layouts_rs::Layout::default()
+        };
         // Trigger and Result deduplication hashmaps
         let mut trigger_hash = HashMap::new();
         let mut result_hash = HashMap::new();
@@ -63,6 +83,11 @@ impl<'a> KllCoreData<'a> {
         for (layer_index, layer) in layers.iter_mut().enumerate() {
             // Generate explicit state in layer
             layer.generate_state_scheduling();
+            let mut lowered = layer.clone();
+            events::prepare(&mut lowered, &led_layout, &animation_names)?;
+            tick_table.lower(&mut lowered)?;
+            events::validate(&lowered)?;
+            let layer = &lowered;
 
             for (trigger_list, result_list) in layer.trigger_result_lists() {
                 let trigger_guide = trigger_list.kll_core_guide();
@@ -111,6 +136,17 @@ impl<'a> KllCoreData<'a> {
                         "unresolved trigger {}",
                         trigger.trigger
                     );
+                    // An On/Off qualifier is sampled when another event
+                    // fires; the LED update itself must not dispatch the combo.
+                    if matches!(
+                        condition,
+                        kll_core::TriggerCondition::HidLed {
+                            state: kll_core::trigger::Aodo::On | kll_core::trigger::Aodo::Off,
+                            ..
+                        }
+                    ) {
+                        continue;
+                    }
                     let (index_type, index) = (u8::from(condition), condition.index());
                     layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
@@ -135,7 +171,7 @@ impl<'a> KllCoreData<'a> {
             }
         }
 
-        Self {
+        Ok(Self {
             layers: layers.to_vec(),
             trigger_hash,
             result_hash,
@@ -145,7 +181,9 @@ impl<'a> KllCoreData<'a> {
             result_guides,
             trigger_result_map,
             raw_layer_lookup,
-        }
+            loop_condition_lookup: tick_table.values,
+            animation_names,
+        })
     }
 
     /// Generate rust form of kll-core datastructures
@@ -196,18 +234,74 @@ pub const LAYER_LOOKUP: &[u8] = &[{}];
             )
             .into_bytes(),
         )?;
+        writeln!(
+            file,
+            "/// Scan tick durations used by trigger and result guides."
+        )?;
+        writeln!(
+            file,
+            "pub const LOOP_CONDITION_LOOKUP: &[u32] = &{:?};",
+            self.loop_condition_lookup
+        )?;
+        writeln!(file, "/// Names in animation trigger event-index order.")?;
+        writeln!(
+            file,
+            "pub const ANIMATION_NAMES: &[&str] = &{:?};",
+            self.animation_names
+        )?;
         Ok(())
     }
 
-    /*
-    /// Generate binary form of kll-core datastructures
+    /// Write the KLLB version 1 layout image.
+    ///
+    /// The header consists of the magic, version and five (offset, length)
+    /// pairs. Each pair is little-endian and counts bytes from the image start.
     pub fn binary(&self, filepath: &Path) -> std::io::Result<()> {
-        let mut file = File::create(filepath)?;
+        self.write_binary(File::create(filepath)?)
+    }
 
-        // TODO
+    pub fn write_binary(&self, mut output: impl Write) -> std::io::Result<()> {
+        let mapping: Vec<u8> = self
+            .trigger_result_map
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        let timing: Vec<u8> = self
+            .loop_condition_lookup
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        let sections = [
+            self.trigger_guides.as_slice(),
+            self.result_guides.as_slice(),
+            mapping.as_slice(),
+            self.raw_layer_lookup.as_slice(),
+            timing.as_slice(),
+        ];
+        let mut header = Vec::from(*b"KLLB");
+        header.extend(1u32.to_le_bytes());
+        let mut offset = 8u32 + 5 * 8;
+        let mut offsets = Vec::new();
+        for section in sections {
+            let padding = (4 - offset % 4) % 4;
+            offset = offset
+                .checked_add(padding)
+                .ok_or_else(|| std::io::Error::other("KLL image exceeds 4 GiB"))?;
+            offsets.push(padding as usize);
+            let size = u32::try_from(section.len()).map_err(std::io::Error::other)?;
+            header.extend(offset.to_le_bytes());
+            header.extend(size.to_le_bytes());
+            offset = offset
+                .checked_add(size)
+                .ok_or_else(|| std::io::Error::other("KLL image exceeds 4 GiB"))?;
+        }
+        output.write_all(&header)?;
+        for (section, padding) in sections.into_iter().zip(offsets) {
+            output.write_all(&[0; 3][..padding])?;
+            output.write_all(section)?;
+        }
         Ok(())
     }
-    */
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -244,8 +338,16 @@ fn resolve_layers_inner<'a>(
     layout: Option<&layouts_rs::Layout>,
 ) -> Result<Vec<KllState<'a>>, LayerError> {
     let scancodes = base.scancode_map();
+    let resolve_led = |trigger: &mut crate::Trigger<'a>| -> Result<(), LayerError> {
+        if let (Some(layout), TriggerType::NamedIndicator(name)) = (layout, &trigger.trigger) {
+            trigger.trigger = events::resolve_indicator(layout, name)
+                .map_err(|error| LayerError::InvalidHidLed(error.to_string()))?;
+        }
+        Ok(())
+    };
     let resolve = |triggers: &mut TriggerList<'a>| -> Result<(), LayerError> {
         for trigger in triggers.0.iter_mut().flatten() {
+            resolve_led(trigger)?;
             if let TriggerType::Key(Key::Usb(name)) = trigger.trigger {
                 let code = if let Some(&code) = scancodes.get(name) {
                     code
@@ -277,9 +379,22 @@ fn resolve_layers_inner<'a>(
     let mut default_layer = base.clone();
     default_layer.merge(default);
     default_layer.keymap = base.keymap.clone();
+    for trigger in default_layer
+        .keymap
+        .iter_mut()
+        .flat_map(|mapping| mapping.0 .0.iter_mut().flatten())
+    {
+        resolve_led(trigger)?;
+    }
     overlay(&mut default_layer.keymap, &default.keymap, &resolve)?;
     for partial in partials {
         let mut partial_layer = partial.clone();
+        partial_layer.variables = default_layer
+            .variables
+            .iter()
+            .chain(&partial.variables)
+            .map(|(&key, value)| (key, value.clone()))
+            .collect();
         partial_layer.keymap.clear();
         overlay(&mut partial_layer.keymap, &partial.keymap, &resolve)?;
         layers.push(partial_layer);
@@ -293,6 +408,7 @@ pub enum LayerError {
     UnknownUsbTrigger(String),
     AmbiguousUsbTrigger(String),
     UnsupportedBinding(TriggerMode),
+    InvalidHidLed(String),
 }
 
 fn overlay<'a>(
@@ -345,8 +461,7 @@ pub struct KllCoreValidation<'a, const LAYOUT_SIZE: usize> {
 
 impl<'a, const LAYOUT_SIZE: usize> KllCoreValidation<'a, LAYOUT_SIZE> {
     pub fn new(kdata: &'a KllCoreData, layers: Vec<KllState<'a>>, layouts: Layouts) -> Self {
-        // TODO - Generate loop conditions using compiler
-        let loop_condition_lookup: &[u32] = &[0];
+        let loop_condition_lookup = &kdata.loop_condition_lookup;
 
         // Parse trigger_guides to use as all possible kll inputs
         let lookup = kll_core::layout::LayerLookup::<'a, LAYOUT_SIZE>::new(

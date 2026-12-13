@@ -34,7 +34,9 @@ unistr = { "u" ~ string }
 usbcode = { "U" ~ (index | id) }
 consumer = { "CONS" ~ (index | id) }
 system = { "SYS" ~ (index | id) }
-indicator = { "I" ~ (index | id) }
+indicator_name = { ("[" ~ string ~ "]") | string }
+indicator_number = { ("[" ~ number ~ "]") | number }
+indicator = { "I" ~ (indicator_name | indicator_number) }
 layer = { layer_type ~ index }
 trig = { "T[" ~ number ~ "," ~ number ~ "]" ~ ("(" ~ number ~ ")")? }
 none = { "None" }
@@ -73,7 +75,7 @@ pixel_channels = { pixel_channel ~ ("," ~ pixel_channel)* }
 pixeldef = _{ (pixellayer | pixel) ~ "(" ~ pixel_channels ~ ")" }
 pixelmap = { pixeldef ~ ":" ~ (scancode | none) ~ ";" }
 
-animation = _{ ("A" ~ string) | ("A[" ~ name ~ "]") }
+animation = { ("A" ~ string) | ("A[" ~ name ~ "]") }
 animation_result = { animation	~ ("(" ~ kvmap? ~ ")")? }
 animdef = { animation ~ "<=" ~ kvmap ~ ";" }
 

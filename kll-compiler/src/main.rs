@@ -1,137 +1,223 @@
-use clap::Parser;
-use kll_compiler::{Filestore, KllDatastore, KllGroups};
-use layouts_rs::Layouts;
-use std::env;
-use std::path::PathBuf;
-use std::str::FromStr;
+use clap::{Args, Parser, Subcommand};
+use kll_compiler::emitters::{kiibohd, kllcore};
+use kll_compiler::{Filestore, KllGroups, Layouts};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-#[derive(Debug, PartialEq, Eq, enum_utils::FromStr)]
-#[enumeration(rename_all = "lowercase")]
-pub enum EmitterType {
-    /// Re-generate kll files
-    Kll,
-    /// Old C-style code generation
-    Kiibohd,
-    /// Configurator data format
-    Configurator,
-    /// Simple rust code generation (for basic unit tests)
-    Rust,
-    /// Not set
-    None,
-}
-
-#[allow(dead_code)]
 #[derive(Debug, Parser)]
-#[clap(author, version, about, long_about = None)]
-struct CliOpts {
-    /// Activate debug mode
-    // short and long flags (-d, --debug) will be deduced from the field's name
-    #[clap(short, long)]
-    #[structopt(short, long)]
+#[clap(author, version, about)]
+struct Cli {
+    /// Print the parsed configuration and maps.
+    #[clap(short, long, global = true)]
     debug: bool,
 
-    /// Specify target emitter for the KLL compiler. Pass multiple times to use more than one.
-    #[clap(long, value_parser, value_name = "kiibohd")]
-    emitter: String,
-
-    /// Specify base configuration .kll files, earliest priority
-    /// Contains capabilities, defines, and other similar information
-    #[clap(long, value_parser)]
+    /// Load a configuration file before the base map.
+    #[clap(long, global = true)]
     config: Vec<PathBuf>,
 
-    /// Specify base map configuration, applied after config .kll files.
-    /// The base map is applied prior to all default and partial maps and is used as the basis for them.
-    #[clap(long, value_parser)]
+    /// Load a physical base map.
+    #[clap(long, global = true)]
     base: Vec<PathBuf>,
 
-    /// Specify .kll files to layer on top of the default map to create a combined map.
-    /// Also known as layer 0.
-    #[clap(long, value_parser)]
+    /// Apply a file to the default layer.
+    #[clap(long, global = true)]
     default: Vec<PathBuf>,
 
-    /// Specify .kll files to generate partial map, multiple files per flag.
-    /// Each -p defines another partial map (new layer)
-    #[clap(short, long, value_parser)]
+    /// Apply a file as a separate partial layer.
+    #[clap(short, long, global = true)]
     partial: Vec<PathBuf>,
 
-    #[structopt(flatten)]
-    kiibohd: KiibohdOpts,
+    #[clap(subcommand)]
+    emitter: Emitter,
 }
 
-#[allow(dead_code)]
-#[derive(Debug, Parser)]
-struct KiibohdOpts {
-    /// Specify KLL define .h file output.
-    #[clap(long, value_parser, value_name = "kll_defs.h")]
-    def_output: PathBuf,
+#[derive(Debug, Subcommand)]
+enum Emitter {
+    /// Generate a keymap header for the C firmware.
+    Kiibohd {
+        /// File to write.
+        #[clap(long, default_value = "generatedKeymap.h")]
+        map_output: PathBuf,
+    },
+    /// Generate Rust tables or a binary image for kll-core.
+    KiibohdCore(CoreOutput),
+    /// Export the compiled native tables as JSON.
+    Json {
+        /// Directory containing the HID usage layouts.
+        #[clap(long, default_value = "layouts")]
+        layouts: PathBuf,
 
-    /// Specify USB HID Lookup .h file output.
-    #[clap(long, value_parser, value_name = "usb_id.h")]
-    hid_output: PathBuf,
-
-    /// Specify KLL map .h file output (key bindings)
-    #[clap(long, value_parser, value_name = "generatedKeymap.h")]
-    map_output: PathBuf,
-
-    /// Specify KLL map .h file output. (animation and lighting)
-    #[clap(long, value_parser, value_name = "generatedPixelmap.h")]
-    pixel_output: PathBuf,
-
-    /// Specify json output file for settings dictionary.
-    #[clap(long, value_parser, value_name = "kll.json")]
-    json_output: PathBuf,
+        /// File to write.
+        #[clap(long)]
+        json_output: PathBuf,
+    },
+    /// Combine the KLL source files into a base and ordered overlay files.
+    Kll {
+        /// Directory for the regrouped KLL sources.
+        #[clap(long)]
+        kll_output_dir: PathBuf,
+    },
 }
 
-fn main() {
-    let args = CliOpts::parse();
-    if args.debug {
-        println!("=== ARGS === \n{:#?}", args);
+#[derive(Debug, Args)]
+#[clap(group(clap::ArgGroup::new("output").required(true).multiple(true)))]
+struct CoreOutput {
+    /// Directory containing the HID usage layouts.
+    #[clap(long, default_value = "layouts")]
+    layouts: PathBuf,
+
+    /// Generate Rust constants.
+    #[clap(long, group = "output")]
+    rs_output: Option<PathBuf>,
+
+    /// Generate a KLLB firmware layout image.
+    #[clap(long, group = "output")]
+    bin_output: Option<PathBuf>,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Cli::parse();
+    if args.base.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "at least one --base is required",
+        )
+        .into());
     }
-
+    let partial = &args.partial;
     let mut filestore = Filestore::new();
     for file in args
         .config
         .iter()
         .chain(&args.base)
         .chain(&args.default)
-        .chain(&args.partial)
+        .chain(partial)
     {
         filestore.load_file(file);
     }
-
-    let groups = KllGroups::new(
-        &filestore,
-        &args.config,
-        &args.base,
-        &args.default,
-        &args.partial,
-    );
+    let groups = KllGroups::new(&filestore, &args.config, &args.base, &args.default, partial);
     if args.debug {
-        println!("=== CONFIG  === \n{:#?}", groups.config());
-        println!("=== DEFAULT === \n{:#?}", groups.defaultmap());
-        println!("=== PARTIAL === \n{:#?}", groups.partialmaps());
+        eprintln!("{groups:#?}");
     }
 
-    let emitter = EmitterType::from_str(&args.emitter).unwrap();
-    // Old C-based kiibohd firmware
-    if emitter == EmitterType::Kiibohd {
-        let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
-        let layout = layouts.get_layout("base/base.json");
-        dbg!(&layout.from_hid_keyboard);
-
-        let mut defaultmap = groups.defaultmap();
-        defaultmap.keymap = defaultmap.reduce(groups.basemap());
-        for s in &defaultmap.keymap {
-            println!("{}", s);
+    match args.emitter {
+        Emitter::Kiibohd { map_output } => kiibohd::write(&map_output, &groups),
+        Emitter::KiibohdCore(output) => {
+            let data = compile_native(&groups, &filestore, partial, output.layouts)?;
+            if let Some(path) = output.rs_output {
+                data.rust(&path)?;
+            }
+            if let Some(path) = output.bin_output {
+                data.binary(&path)?;
+            }
         }
-
-        if args.debug {
-            let kll_data = KllDatastore::new(&defaultmap);
-            println!("{:?}", kll_data);
+        Emitter::Json {
+            layouts,
+            json_output,
+        } => {
+            let data = compile_native(&groups, &filestore, partial, layouts)?;
+            let document = json!({
+                "version": 1,
+                "trigger_guides": data.trigger_guides,
+                "result_guides": data.result_guides,
+                "trigger_result_mapping": data.trigger_result_map,
+                "layer_lookup": data.raw_layer_lookup,
+                "loop_condition_lookup": data.loop_condition_lookup,
+                "animation_names": data.animation_names,
+            });
+            serde_json::to_writer_pretty(fs::File::create(json_output)?, &document)?;
         }
+        Emitter::Kll { kll_output_dir } => {
+            fs::create_dir_all(&kll_output_dir)?;
+            write_kll_group(
+                &filestore,
+                &kll_output_dir.join("base.kll"),
+                args.config.iter().chain(&args.base),
+            )?;
+            write_kll_group(
+                &filestore,
+                &kll_output_dir.join("default.kll"),
+                &args.default,
+            )?;
+            for (index, path) in partial.iter().enumerate() {
+                let output = kll_output_dir.join(format!("layer-{}.kll", index + 1));
+                write_kll_group(&filestore, &output, [path])?;
+            }
+        }
+    }
+    Ok(())
+}
 
-        let outfile = env::current_dir().unwrap().join("generatedKeymap.h");
-        kll_compiler::emitters::kiibohd::write(&outfile, &groups);
-        println!("Wrote {:?}", outfile);
+fn compile_native<'a>(
+    groups: &KllGroups<'a>,
+    filestore: &'a Filestore,
+    partial: &[PathBuf],
+    layouts: PathBuf,
+) -> io::Result<kllcore::KllCoreData<'a>> {
+    let mut base = groups.basemap();
+    let config = groups.config();
+    let mut variables = config.variables;
+    variables.extend(base.variables);
+    base.variables = variables;
+    let mut animations = config.animations;
+    animations.extend(base.animations);
+    base.animations = animations;
+    let default = groups.defaultmap();
+    let partials = partial
+        .iter()
+        .map(|file| filestore.get_file(file))
+        .collect::<Vec<_>>();
+    let mut layouts = Layouts::from_dir(layouts);
+    let layout = layouts.get_layout("base/base.json");
+    let mut layers = kllcore::resolve_layers_with_layout(&base, &default, &partials, &layout)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
+    kllcore::KllCoreData::try_new(&mut layers, &mut layouts)
+}
+
+fn write_kll_group<'a>(
+    filestore: &Filestore,
+    output: &Path,
+    files: impl IntoIterator<Item = &'a PathBuf>,
+) -> io::Result<()> {
+    let mut source = String::new();
+    for file in files {
+        let text = filestore
+            .source(file)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, file.display().to_string()))?;
+        source.push_str(text);
+        if !source.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    fs::write(output, source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_emitter_accepts_both_outputs_without_c_flags() {
+        let cli = Cli::try_parse_from([
+            "kll-compiler",
+            "--base",
+            "base.kll",
+            "kiibohd-core",
+            "--partial",
+            "fn.kll",
+            "--rs-output",
+            "layout.rs",
+            "--bin-output",
+            "layout.bin",
+        ])
+        .unwrap();
+        assert_eq!(cli.partial, [PathBuf::from("fn.kll")]);
+        let Emitter::KiibohdCore(output) = cli.emitter else {
+            panic!("wrong emitter")
+        };
+        assert_eq!(output.rs_output, Some(PathBuf::from("layout.rs")));
+        assert_eq!(output.bin_output, Some(PathBuf::from("layout.bin")));
+        assert!(Cli::try_parse_from(["kll-compiler", "kiibohd-core"]).is_err());
     }
 }

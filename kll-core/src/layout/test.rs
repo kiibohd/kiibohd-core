@@ -564,3 +564,103 @@ fn repeated_shift_edges_do_not_toggle_or_clear_other_flags() {
     layers.set_layer_flag(1, shift, false);
     assert_eq!(layers.layer_state(1), layer::State::Lock);
 }
+
+#[test]
+fn host_indicators_and_animations_use_distinct_state_and_timing_votes() {
+    use trigger::{Aodo, Dro};
+
+    let led_condition = TriggerCondition::HidLed {
+        index: 2,
+        state: Aodo::Activate,
+        loop_condition_index: 1,
+    };
+    let animation_condition = TriggerCondition::Animation {
+        index: 2,
+        state: Dro::Passthrough,
+        loop_condition_index: 1,
+    };
+    let thresholds = &[0, 3];
+    let led = |state, last_state| TriggerEvent::HidLed {
+        index: 2,
+        state,
+        last_state,
+    };
+    let animation = |state, last_state| TriggerEvent::Animation {
+        index: 2,
+        state,
+        last_state,
+    };
+    assert!(matches!(
+        led_condition.evaluate(led(Aodo::Activate, 2), thresholds),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        led_condition.evaluate(led(Aodo::Activate, 3), thresholds),
+        Vote::Positive
+    ));
+    assert!(matches!(
+        led_condition.evaluate(led(Aodo::Deactivate, 3), thresholds),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        led_condition.evaluate(animation(Dro::Repeat, 3), thresholds),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Done, 3), thresholds),
+        Vote::Positive
+    ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Repeat, 3), thresholds),
+        Vote::Positive
+    ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Repeat, 2), thresholds),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Off, 3), thresholds),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Passthrough, 3), thresholds),
+        Vote::Insufficient
+    ));
+}
+
+#[test]
+fn maintained_led_qualifiers_sample_the_last_reported_host_state() {
+    const SWITCH_AND_LED: &[u8] = &[2, 1, 1, 7, 0, 0, 0, 2, 2, 0, 0, 2, 0, 0];
+    let lookup = LayerLookup::<8>::new(
+        &[0, 1, 7, 0, 1, 0, 0],
+        SWITCH_AND_LED,
+        &[1, 6, 1, 0, 0, 4, 0, 0, 0, 0],
+        &[0, 0],
+        &[0],
+    );
+    let mut runtime = LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, 0);
+    let key = TriggerEvent::Switch {
+        index: 7,
+        state: trigger::Phro::Press,
+        last_state: 0,
+    };
+    let led = |state| TriggerEvent::HidLed {
+        index: 2,
+        state,
+        last_state: 0,
+    };
+    for (event, expected) in [
+        (key, false),
+        (led(trigger::Aodo::Activate), false),
+        (key, true),
+        (led(trigger::Aodo::Deactivate), false),
+        (key, false),
+    ] {
+        runtime.process_trigger::<8>(event).unwrap();
+        assert_eq!(
+            runtime.finalize_triggers::<8>().len(),
+            usize::from(expected)
+        );
+        runtime.increment_time();
+    }
+}

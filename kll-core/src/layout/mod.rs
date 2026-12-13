@@ -122,6 +122,8 @@ pub struct LayerState<
     /// effective new layer in the stack.
     /// (ttype, index) -> (layer index, Layer {layer state, time instance})
     layer_stack_cache: FnvIndexMap<(u8, u16), (u8, Layer), MAX_LAYER_STACK_CACHE>,
+    /// Last known host state of each HID LED usage.
+    hid_leds: [u8; 32],
     /// Maintains the combo state when evaluating a list of TriggerEvents
     /// This hash table is cleared when finalizing a scan loop
     /// Maps (trigger_guide, result_guide) -> (combo evaluations remaining)
@@ -190,6 +192,7 @@ impl<
             layer,
             layer_stack,
             layer_stack_cache,
+            hid_leds: [0; 32],
             trigger_combo_eval_state,
             time_instance,
             off_state_lookups,
@@ -321,6 +324,11 @@ impl<
         event: TriggerEvent,
     ) -> Option<(u8, heapless::Vec<(u16, u16), LSIZE>)> {
         let cache_lookup = (u8::from(event), event.index());
+        // Animation notifications are independent events, including repeats
+        // that can continue indefinitely without a matching done event.
+        if matches!(event, TriggerEvent::Animation { .. }) {
+            return self.layer_lookup_search::<LSIZE>(cache_lookup.0, cache_lookup.1, false);
+        }
         let cache_hit = self.layer_stack_cache.get(&cache_lookup);
         trace!("Lookup cache hit: {:?}", cache_hit);
 
@@ -390,6 +398,15 @@ impl<
         event: TriggerEvent,
     ) -> Result<(), ProcessError> {
         trace!("Event: {:?}", event);
+        if let TriggerEvent::HidLed { state, index, .. } = event {
+            let byte = &mut self.hid_leds[usize::from(index / 8)];
+            let mask = 1 << (index % 8);
+            match state {
+                trigger::Aodo::Activate | trigger::Aodo::On => *byte |= mask,
+                trigger::Aodo::Deactivate | trigger::Aodo::Off => *byte &= !mask,
+                trigger::Aodo::Passthrough => {}
+            }
+        }
         // Lookup guide
         if let Some((_layer, guides)) = self.lookup::<LSIZE>(event) {
             trace!("Event guides: {:?}", guides);
@@ -418,19 +435,24 @@ impl<
 
                 // Lookup trigger guide
                 if let Some(trigger_guide) = self.layer_lookup.trigger_guide(guide, pos) {
-                    // Check for already evaluated trigger state for this processing loop
-                    let mut remaining =
-                        if let Some(remaining) = self.trigger_combo_eval_state.get(&guide) {
-                            *remaining
-                        } else {
-                            // Lookup size of this trigger list combo
-                            trigger_guide.len() as u8
-                        };
-
-                    // Verify that we actually match the condition
-                    // e.g. Press vs. Release
+                    // Only edge conditions count toward completion.
+                    // Maintained LED qualifiers sample the latest host state.
+                    let previous = self.trigger_combo_eval_state.get(&guide).copied();
+                    let mut remaining = previous.unwrap_or(trigger_guide.len() as u8);
+                    let mut qualifiers_met = true;
+                    let mut has_edge = false;
                     let mut removed_lookup_state = false;
                     for cond in trigger_guide {
+                        if let Some((index, expected)) = cond.hid_led_qualifier() {
+                            let actual =
+                                self.hid_leds[usize::from(index / 8)] & (1 << (index % 8)) != 0;
+                            qualifiers_met &= actual == expected;
+                            if previous.is_none() {
+                                remaining -= 1;
+                            }
+                            continue;
+                        }
+                        has_edge = true;
                         match cond.evaluate(event, self.layer_lookup.loop_condition_lookup) {
                             Vote::Positive => {
                                 trace!("eval({:?}): Positive", cond);
@@ -463,12 +485,17 @@ impl<
                     }
 
                     // Don't insert a new lookup_state entry if we're removed it on purpose
-                    if removed_lookup_state {
+                    if removed_lookup_state || !has_edge {
                         continue;
                     }
 
                     // Check if there are no remaining evaluations
                     if remaining == 0 {
+                        if !qualifiers_met {
+                            self.trigger_combo_eval_state.remove(&guide);
+                            self.lookup_state.remove(&guide);
+                            continue;
+                        }
                         // Determine the next offset
                         let next_status = if let Some(next_offset) =
                             self.layer_lookup.next_trigger_combo(guide, pos)
@@ -584,7 +611,10 @@ impl<
             } = status
             {
                 // Time offset, used to compare against the timing conditions
-                let time_offset = self.time_instance - *time_instance;
+                if *time_instance == self.time_instance.wrapping_add(1) {
+                    continue;
+                }
+                let time_offset = self.time_instance.wrapping_sub(*time_instance);
 
                 // Lookup ResultGuide
                 if let Some(result_guide) = self.layer_lookup.result_guide(*guide, *offset) {
@@ -622,29 +652,16 @@ impl<
                         }
                     }
 
-                    // Update status position
-                    // Check to see if the time_instance is 0, so we can set it
-                    if *offset == 0 && completed_cond != combo_len {
-                        *status = StateStatus::ResultPos {
-                            time_instance: self.time_instance,
-                            event: *event,
-                            offset: *offset,
-                        };
-                    } else {
-                        // Only increment combo if combo has been fully executed/processed
-                        if completed_cond == combo_len {
-                            if let Some(next_pos) =
-                                self.layer_lookup.next_result_combo(*guide, *offset)
-                            {
-                                *status = StateStatus::ResultPos {
-                                    time_instance: 0, // Set to 0, indicates new combo
-                                    event: *event,
-                                    offset: next_pos,
-                                };
-                            } else {
-                                // No more combos, remove entry
-                                *status = StateStatus::Done;
-                            }
+                    if completed_cond == combo_len {
+                        if let Some(next_pos) = self.layer_lookup.next_result_combo(*guide, *offset)
+                        {
+                            *status = StateStatus::ResultPos {
+                                time_instance: self.time_instance.wrapping_add(1),
+                                event: *event,
+                                offset: next_pos,
+                            };
+                        } else {
+                            *status = StateStatus::Done;
                         }
                     }
                 }

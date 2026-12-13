@@ -1558,6 +1558,22 @@ impl TriggerCondition {
         }
     }
 
+    pub(crate) fn hid_led_qualifier(&self) -> Option<(u8, bool)> {
+        match self {
+            Self::HidLed {
+                state: trigger::Aodo::On,
+                index,
+                ..
+            } => Some((*index, true)),
+            Self::HidLed {
+                state: trigger::Aodo::Off,
+                index,
+                ..
+            } => Some((*index, false)),
+            _ => None,
+        }
+    }
+
     /// Compare TriggerEvent to TriggerCondition
     /// NOTE: This is not a direct equivalent comparison each type and state can influence
     ///       how the loop_condition_index is evaluated.
@@ -1596,6 +1612,48 @@ impl TriggerCondition {
                     Vote::Insufficient
                 }
             }
+            TriggerCondition::HidLed {
+                state,
+                loop_condition_index,
+                ..
+            } => match event {
+                TriggerEvent::HidLed {
+                    state: actual,
+                    last_state,
+                    ..
+                } if *state == actual
+                    && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
+                {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
+            TriggerCondition::Animation {
+                state,
+                loop_condition_index,
+                ..
+            } => match event {
+                TriggerEvent::Animation {
+                    state: actual,
+                    last_state,
+                    ..
+                } if (match state {
+                    trigger::Dro::Passthrough => {
+                        matches!(actual, trigger::Dro::Done | trigger::Dro::Repeat)
+                    }
+                    _ => *state == actual,
+                }) && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
+                {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
+            TriggerCondition::AnalogDistance { val, .. } => match event {
+                TriggerEvent::AnalogDistance { val: distance, .. } if distance >= *val => {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
             TriggerCondition::Layer {
                 state,
                 loop_condition_index,

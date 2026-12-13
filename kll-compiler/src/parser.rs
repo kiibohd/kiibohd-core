@@ -225,11 +225,22 @@ impl KLLParser {
         ))
     }
 
-    fn indicator(input: Node) -> Result<Indices> {
+    fn indicator_name(input: Node<'_>) -> Result<&str> {
         Ok(match_nodes!(input.into_children();
-            [ids(indices)] => indices,
-            [number(index)] => vec![ Range { start: index, end: index } ],
-            [string(_name)] => vec![ Range { start: 0, end: 0 } ], // XXX (Need LUT)
+            [string(name)] => name,
+        ))
+    }
+
+    fn indicator_number(input: Node) -> Result<usize> {
+        Ok(match_nodes!(input.into_children();
+            [number(index)] => index,
+        ))
+    }
+
+    fn indicator(input: Node) -> Result<TriggerType> {
+        Ok(match_nodes!(input.into_children();
+            [indicator_number(index)] => TriggerType::Indicator(vec![ Range { start: index, end: index } ]),
+            [indicator_name(name)] => TriggerType::NamedIndicator(name),
         ))
     }
 
@@ -241,14 +252,15 @@ impl KLLParser {
     }
     fn trigger_type(input: Node) -> Result<TriggerType> {
         Ok(match_nodes!(input.into_children();
-            [name(name)] => TriggerType::Animation(name),
+            [animation(name)] => TriggerType::Animation(name),
             [key(trigger)] => TriggerType::Key(trigger),
             [layer(trigger)] => TriggerType::Layer(trigger),
-            [indicator(trigger)] => TriggerType::Indicator(trigger),
+            [indicator(trigger)] => trigger,
             [trig((bank, index, arg))] => TriggerType::Generic((bank, index, arg)),
         ))
     }
     fn trigger(input: Node) -> Result<Trigger> {
+        let original = input.clone();
         Ok(match_nodes!(input.into_children();
             [trigger_type(trigger)] => Trigger {
                 trigger,
@@ -256,7 +268,7 @@ impl KLLParser {
             },
             [trigger_type(trigger), kvmap(args)] => Trigger {
                 trigger,
-                state: Some(StateMap::from_map(args).unwrap()), // XXX Handle error
+                state: Some(StateMap::from_map(args).map_err(|error| original.error(format!("{error:?}")))?),
             },
         ))
     }
@@ -278,6 +290,7 @@ impl KLLParser {
         ))
     }
     fn result(input: Node) -> Result<Action> {
+        let original = input.clone();
         Ok(match_nodes!(input.into_children();
             [result_type(result)] => Action {
                 result,
@@ -285,7 +298,7 @@ impl KLLParser {
             },
             [result_type(result), kvmap(args)] => Action {
                 result,
-                state: Some(StateMap::from_map(args).unwrap()), // XXX Handle error
+                state: Some(StateMap::from_map(args).map_err(|error| original.error(format!("{error:?}")))?),
             },
         ))
     }
@@ -370,9 +383,15 @@ impl KLLParser {
             },
         ))
     }
+    fn animation(input: Node<'_>) -> Result<&str> {
+        Ok(match_nodes!(input.into_children();
+            [name(name)] => name,
+            [string(name)] => name,
+        ))
+    }
     fn animdef(input: Node) -> Result<Statement> {
         Ok(match_nodes!(input.into_children();
-            [name(name), kvmap(args)] => {
+            [animation(name), kvmap(args)] => {
                 let animation = Animation {
                     modifiers: args,
                     frames: vec![],
@@ -384,7 +403,8 @@ impl KLLParser {
     }
     fn animation_result(input: Node) -> Result<AnimationResult> {
         Ok(match_nodes!(input.into_children();
-            [name(name), kvmap(args)] => {
+            [animation(name)] => AnimationResult { name, args: Vec::new() },
+            [animation(name), kvmap(args)] => {
                 AnimationResult {
                     name,
                     args: args.keys().copied().collect(), // xxx
