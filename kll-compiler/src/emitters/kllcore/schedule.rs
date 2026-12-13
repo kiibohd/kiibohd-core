@@ -56,11 +56,38 @@ impl TickTable {
             if matches!(state.kind, StateType::Variable(_)) {
                 return Err(invalid("unresolved KLL scheduling state"));
             }
-            if let StateType::Analog(percent) = state.kind {
-                if !analog_trigger || state.time.is_some() {
-                    return Err(invalid(
-                        "an analog threshold requires an untimed scancode trigger",
-                    ));
+            use kll_core::trigger::Depth;
+            let depth = match state.kind {
+                StateType::Analog(percent) if state.time.is_none() => Some((Depth::Level, percent)),
+                StateType::Analog(_) => {
+                    return Err(invalid("an analog level cannot have a duration"))
+                }
+                StateType::DepthPress
+                | StateType::DepthRelease
+                | StateType::DepthIntentAtLeast
+                | StateType::DepthIntentBelow => {
+                    let percent = match &state.time {
+                        Some(ScheduleTime::Ticks(value)) => usize::try_from(*value).ok(),
+                        Some(ScheduleTime::Variable(name)) => {
+                            resolve(name, variables)?.parse().ok()
+                        }
+                        _ => None,
+                    }
+                    .filter(|value| (1..=100).contains(value))
+                    .ok_or_else(|| invalid("a depth edge requires a percentage in 1..=100"))?;
+                    let edge = match state.kind {
+                        StateType::DepthPress => Depth::Press,
+                        StateType::DepthRelease => Depth::Release,
+                        StateType::DepthIntentAtLeast => Depth::IntentAtLeast,
+                        _ => Depth::IntentBelow,
+                    };
+                    Some((edge, percent))
+                }
+                _ => None,
+            };
+            if let Some((edge, percent)) = depth {
+                if !analog_trigger {
+                    return Err(invalid("a depth threshold requires a scancode trigger"));
                 }
                 let scale = if variables.contains_key("KLLAnalogFullScale") {
                     resolve("KLLAnalogFullScale", variables)?
@@ -71,7 +98,10 @@ impl TickTable {
                 } else {
                     100
                 };
-                state.kind = StateType::Analog((usize::from(scale as u16) * percent).div_ceil(100));
+                let level = (usize::from(scale as u16) * percent).div_ceil(100);
+                state.kind = StateType::DepthEdge(edge, level as i16);
+                state.time = None;
+                continue;
             }
             let time = match &state.time {
                 None => continue,

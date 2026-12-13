@@ -42,6 +42,25 @@ pub(super) fn prepare(
     for mapping in &mut layer.keymap {
         let mut has_event = false;
         for trigger in mapping.0 .0.iter_mut().flatten() {
+            has_event |= trigger
+                .state
+                .iter()
+                .flat_map(|states| &states.states)
+                .any(|state| {
+                    matches!(
+                        state.kind,
+                        StateType::DepthPress
+                            | StateType::DepthRelease
+                            | StateType::DepthIntentAtLeast
+                            | StateType::DepthIntentBelow
+                    )
+                });
+            has_event |= matches!(trigger.trigger, TriggerType::Key(_))
+                && trigger
+                    .state
+                    .iter()
+                    .flat_map(|states| &states.states)
+                    .any(|state| matches!(state.kind, StateType::Unpressed | StateType::Off));
             let kind = match &trigger.trigger {
                 TriggerType::NamedIndicator(name) => {
                     trigger.trigger = resolve_indicator(layout, name)?;
@@ -81,6 +100,23 @@ pub(super) fn prepare(
 pub(super) fn validate(layer: &KllState<'_>) -> io::Result<()> {
     for mapping in &layer.keymap {
         for combo in &mapping.0 .0 {
+            if combo.iter().all(|trigger| {
+                matches!(trigger.trigger, TriggerType::Key(_))
+                    && matches!(
+                        trigger
+                            .state
+                            .as_ref()
+                            .map(|states| states.states.as_slice()),
+                        Some([State {
+                            kind: StateType::Unpressed | StateType::Off,
+                            ..
+                        }])
+                    )
+            }) {
+                return Err(invalid(
+                    "an unpressed-key qualifier requires a triggering event in the same combo",
+                ));
+            }
             let mut maintained = 0;
             for trigger in combo {
                 let kind = match trigger.trigger {
@@ -136,8 +172,8 @@ fn schedule_actions(mapping: &mut Mapping<'_>) {
             if action.state.is_some() {
                 continue;
             }
-            // Host LED and animation events may never have a corresponding
-            // release event. Balance implicit HID output in the next scan.
+            // Balance implicit HID output in the next scan for independent
+            // host, animation and depth events.
             if matches!(
                 action.result,
                 ResultType::Output(Key::Usb(_) | Key::Char(_) | Key::Consumer(_) | Key::System(_))

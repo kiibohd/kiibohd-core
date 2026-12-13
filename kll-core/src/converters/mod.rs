@@ -27,7 +27,9 @@ mod convert {
                 TriggerEvent::None => CapabilityRun::NoOp {
                     state: CapabilityEvent::None,
                 },
-                TriggerEvent::AnalogDistance { .. } => analog::convert(event),
+                TriggerEvent::AnalogDistance { .. }
+                | TriggerEvent::AnalogDistanceMotion { .. }
+                | TriggerEvent::AnalogIntent { .. } => analog::convert(event),
                 TriggerEvent::AnalogVelocity { .. } => analog::convert(event),
                 TriggerEvent::AnalogAcceleration { .. } => analog::convert(event),
                 TriggerEvent::AnalogJerk { .. } => analog::convert(event),
@@ -49,7 +51,9 @@ mod convert {
                 TriggerEvent::None => 0,
                 TriggerEvent::Switch { .. } => 1,
                 TriggerEvent::HidLed { .. } => 2,
-                TriggerEvent::AnalogDistance { .. } => 3,
+                TriggerEvent::AnalogDistance { .. }
+                | TriggerEvent::AnalogDistanceMotion { .. }
+                | TriggerEvent::AnalogIntent { .. } => 3,
                 TriggerEvent::AnalogVelocity { .. } => 4,
                 TriggerEvent::AnalogAcceleration { .. } => 5,
                 TriggerEvent::AnalogJerk { .. } => 6,
@@ -103,8 +107,34 @@ mod convert {
                     index,
                     last_state: 0,
                 },
-                TriggerCondition::AnalogDistance { index, val, .. } => {
-                    TriggerEvent::AnalogDistance { index, val }
+                TriggerCondition::AnalogDistance {
+                    index,
+                    val,
+                    reserved,
+                } => {
+                    use crate::trigger::Depth;
+                    match reserved {
+                        mode if mode == Depth::Press as u8 => TriggerEvent::AnalogDistanceMotion {
+                            index,
+                            previous: val.saturating_sub(1),
+                            val,
+                        },
+                        mode if mode == Depth::Release as u8 => {
+                            TriggerEvent::AnalogDistanceMotion {
+                                index,
+                                previous: val,
+                                val: val.saturating_sub(1),
+                            }
+                        }
+                        mode if mode == Depth::IntentAtLeast as u8 => {
+                            TriggerEvent::AnalogIntent { index, peak: val }
+                        }
+                        mode if mode == Depth::IntentBelow as u8 => TriggerEvent::AnalogIntent {
+                            index,
+                            peak: val.saturating_sub(1),
+                        },
+                        _ => TriggerEvent::AnalogDistance { index, val },
+                    }
                 }
                 TriggerCondition::AnalogVelocity { index, val, .. } => {
                     TriggerEvent::AnalogVelocity { index, val }

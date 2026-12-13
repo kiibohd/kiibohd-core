@@ -67,6 +67,29 @@ are assumed to range from 0 to 100 unless `KLLAnalogFullScale` specifies
 a different full-travel value in the board's event units. Variables also
 work in state durations such as `S42(H:HoldDelay)`.
 
+## Analog travel and intent
+
+`S42(DepthPress:30)` fires when a calibrated sample crosses 30% on the
+downstroke. `S42(DepthRelease:30)` fires on the return across the same
+threshold. To choose an action on release based on the peak depth, use
+non-overlapping bands:
+
+```
+S42(DepthIntentAtLeast:30) + S42(DepthIntentBelow:75) : U"F13";
+S42(DepthIntentAtLeast:75) : U"F14";
+```
+
+Each named depth state takes a percentage in 1–100 or a variable that
+resolves to one. The compiler rounds against `KLLAnalogFullScale`. It emits
+the sorted `ANALOG_DISTANCE_KEYS` table so firmware can enable and route
+analog events for the relevant scancodes. Depth crossings use consecutive
+calibrated samples. Completed-press intent uses the peak reported when the
+scanner releases the switch. Implicit HID results are balanced taps.
+
+Use a switch-off qualifier such as `S42 + S43(O) : U"F13";` when a binding
+requires another switch to be unpressed. The firmware supplies a current
+switch snapshot through the KLL scan callback.
+
 ## HID LED and animation triggers
 
 `I2(A)`, `I"CapsLock"(A)`, and `I["CapsLock"](A)` match the same host LED

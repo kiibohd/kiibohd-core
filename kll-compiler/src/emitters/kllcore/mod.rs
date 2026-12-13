@@ -148,10 +148,13 @@ impl<'a> KllCoreData<'a> {
                         continue;
                     }
                     let (index_type, index) = (u8::from(condition), condition.index());
-                    layer_lookup_hash
+                    let guides = layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
-                        .and_modify(|e| e.push(trigger_result_pos as u16))
-                        .or_insert_with(|| Vec::from([trigger_result_pos as u16]));
+                        .or_default();
+                    let guide = trigger_result_pos as u16;
+                    if !guides.contains(&guide) {
+                        guides.push(guide);
+                    }
                 }
             }
         }
@@ -242,6 +245,18 @@ pub const LAYER_LOOKUP: &[u8] = &[{}];
             file,
             "pub const LOOP_CONDITION_LOOKUP: &[u32] = &{:?};",
             self.loop_condition_lookup
+        )?;
+        let mut analog_keys: Vec<_> = self
+            .layer_lookup_hash
+            .keys()
+            .filter_map(|&(_, kind, index)| (kind == 3).then_some(index))
+            .collect();
+        analog_keys.sort_unstable();
+        analog_keys.dedup();
+        writeln!(file, "/// Scancodes with analog distance bindings.")?;
+        writeln!(
+            file,
+            "pub const ANALOG_DISTANCE_KEYS: &[u16] = &{analog_keys:?};"
         )?;
         writeln!(file, "/// Names in animation trigger event-index order.")?;
         writeln!(

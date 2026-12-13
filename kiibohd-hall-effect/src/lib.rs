@@ -369,6 +369,8 @@ impl Default for RawData {
 pub struct SenseData {
     /// Computed lookup for the raw ADC data
     analysis: SenseAnalysis,
+    /// Greatest calibrated travel in the current press.
+    peak_distance: i16,
     /// Calibration status of the sensor
     cal: CalibrationStatus,
     /// Raw data tracking of the sensor
@@ -393,6 +395,7 @@ impl SenseData {
     pub fn new(mode: SensorMode, activation: i16, deactivation: i16) -> SenseData {
         SenseData {
             analysis: SenseAnalysis::null(),
+            peak_distance: 0,
             cal: CalibrationStatus::NotReady,
             data: RawData::new(),
             raw_offset: 0, // Starts in NotReady mode, so this value is ignored
@@ -436,9 +439,18 @@ impl SenseData {
             //        Is there a way to detect this? (and smooth it out so it's not noticeable?)
             //        Should we always have an off position? (is this necessary?)
             // Update analysis
-            self.analysis = SenseAnalysis::new(self);
+            let next = SenseAnalysis::new(self);
+            let in_progress = matches!(self.analysis.state, KeyState::On { .. });
+            self.peak_distance = match (in_progress, next.state) {
+                (true, KeyState::On { .. }) => self.peak_distance.max(next.distance),
+                (false, KeyState::On { .. }) => next.distance,
+                (true, KeyState::Off { .. }) => self.peak_distance,
+                (false, KeyState::Off { .. }) => 0,
+            };
+            self.analysis = next;
             Some(self)
         } else {
+            self.peak_distance = 0;
             // If key state was active before, deactivate it and send an event
             match self.analysis.state {
                 KeyState::On { .. } => {
@@ -629,6 +641,24 @@ mod converters {
     use kll_core::layout::TriggerEventIterator;
 
     impl SenseData {
+        /// Report the peak once when a calibrated analog switch leaves its
+        /// active state. Idle and uncalibrated samples never produce intent.
+        pub fn intent_event(&self, index: u16) -> Option<kll_core::TriggerEvent> {
+            (self.cal == CalibrationStatus::MagnetDetected
+                && matches!(self.mode(), SensorMode::Normal(_) | SensorMode::Test(_))
+                && matches!(
+                    self.analysis.state,
+                    KeyState::Off {
+                        cycles_since_state_change: 0
+                    }
+                )
+                && self.peak_distance > 0)
+                .then_some(kll_core::TriggerEvent::AnalogIntent {
+                    index,
+                    peak: self.peak_distance,
+                })
+        }
+
         /// Convert SenseData to a TriggerEvent
         /// Criteria used to generate the event (an event may not be ready yet)
         /// - Distance movement must be non-zero (velocity)
@@ -718,9 +748,20 @@ mod converters {
                         if self.analysis.velocity != 0 || ignore_off {
                             events
                                 .extend_from_slice(&[
-                                    kll_core::TriggerEvent::AnalogDistance {
-                                        index: index as u16,
-                                        val: self.analysis.distance,
+                                    if ignore_off {
+                                        kll_core::TriggerEvent::AnalogDistance {
+                                            index: index as u16,
+                                            val: self.analysis.distance,
+                                        }
+                                    } else {
+                                        kll_core::TriggerEvent::AnalogDistanceMotion {
+                                            index: index as u16,
+                                            previous: self
+                                                .analysis
+                                                .distance
+                                                .saturating_sub(self.analysis.velocity),
+                                            val: self.analysis.distance,
+                                        }
                                     },
                                     kll_core::TriggerEvent::AnalogVelocity {
                                         index: index as u16,

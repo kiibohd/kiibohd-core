@@ -678,11 +678,18 @@ impl<'a> Trigger<'a> {
             TriggerType::Key(key) => {
                 match key {
                     Key::Scancode(index) => {
-                        if let StateType::Analog(percent) = state.kind {
+                        let analog = match state.kind {
+                            StateType::Analog(val) => {
+                                Some((kll_core::trigger::Depth::Level, val as i16))
+                            }
+                            StateType::DepthEdge(edge, val) => Some((edge, val)),
+                            _ => None,
+                        };
+                        if let Some((edge, val)) = analog {
                             return kll_core::TriggerCondition::AnalogDistance {
-                                reserved: 0,
+                                reserved: edge as u8,
                                 index: *index as u16,
-                                val: percent as i16,
+                                val,
                             };
                         }
                         kll_core::TriggerCondition::Switch {
@@ -876,6 +883,12 @@ pub enum StateType {
     UniquePress,   // (UP)
     UniqueRelease, // (UR)
     Analog(usize), // 0-100
+    DepthPress,
+    DepthRelease,
+    DepthIntentAtLeast,
+    DepthIntentBelow,
+    #[doc(hidden)]
+    DepthEdge(kll_core::trigger::Depth, i16),
     Variable(String),
 
     // Other
@@ -913,7 +926,7 @@ impl StateType {
     pub fn phro(&self) -> kll_core::trigger::Phro {
         match self {
             StateType::Hold => kll_core::trigger::Phro::Hold,
-            StateType::Off => kll_core::trigger::Phro::Off,
+            StateType::Off | StateType::Unpressed => kll_core::trigger::Phro::Off,
             StateType::Press => kll_core::trigger::Phro::Press,
             StateType::Release => kll_core::trigger::Phro::Release,
             _ => {
@@ -946,6 +959,10 @@ impl FromStr for StateType {
             "O" => Self::Unpressed,
             "UP" => Self::UniquePress,
             "UR" => Self::UniqueRelease,
+            "DepthPress" => Self::DepthPress,
+            "DepthRelease" => Self::DepthRelease,
+            "DepthIntentAtLeast" => Self::DepthIntentAtLeast,
+            "DepthIntentBelow" => Self::DepthIntentBelow,
 
             // Other
             "A" => Self::Activate,
@@ -980,6 +997,11 @@ impl fmt::Display for StateType {
             Self::UniquePress => write!(f, "UP"),
             Self::UniqueRelease => write!(f, "UR"),
             Self::Analog(v) => write!(f, "{}", v),
+            Self::DepthPress => f.write_str("DepthPress"),
+            Self::DepthRelease => f.write_str("DepthRelease"),
+            Self::DepthIntentAtLeast => f.write_str("DepthIntentAtLeast"),
+            Self::DepthIntentBelow => f.write_str("DepthIntentBelow"),
+            Self::DepthEdge(edge, val) => write!(f, "{edge:?}:{val}"),
             Self::Variable(name) => f.write_str(name),
 
             // Other
