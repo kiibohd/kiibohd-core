@@ -157,6 +157,21 @@ pub mod layer {
 }
 
 pub mod pixel {
+    /// One hardware channel and its bit width, in authored pixel order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct PixelChannel {
+        pub index: u16,
+        pub bits: u8,
+    }
+
+    /// A compiled pixel mapping. Pixels without a switch can represent underglow.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct PixelMapEntry<'a> {
+        pub index: u16,
+        pub scancode: Option<u16>,
+        pub channels: &'a [PixelChannel],
+    }
+
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "defmt", derive(defmt::Format))]
     #[repr(u8)]

@@ -5,6 +5,8 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
+mod pixelmap;
+
 use crate::types::{
     Key, Mapping, ResultCapabilitiesList, TriggerConditionList, TriggerList, TriggerMode,
     TriggerType,
@@ -166,6 +168,8 @@ impl<'a> KllCoreData<'a> {
         for elem in &self.raw_layer_lookup {
             raw_layer_lookup += &format!("{}, ", elem).to_string();
         }
+
+        pixelmap::write_rust(&mut file, self.layers.first())?;
 
         file.write_all(
             &format!(

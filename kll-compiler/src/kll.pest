@@ -68,7 +68,9 @@ results = { result_group ~ ("," ~ result_group)* }
 binding = { "::" | ":+" | ":-" | ":" | "i::" | "i:+" | "i:-" | "i:" }
 mapping = { triggers ~ binding ~ results ~ ";" }
 
-pixeldef = _{ (pixellayer | pixel) ~ "(" ~ kvmap ~ ")" }
+pixel_channel = { number ~ ":" ~ number }
+pixel_channels = { pixel_channel ~ ("," ~ pixel_channel)* }
+pixeldef = _{ (pixellayer | pixel) ~ "(" ~ pixel_channels ~ ")" }
 pixelmap = { pixeldef ~ ":" ~ (scancode | none) ~ ";" }
 
 animation = _{ ("A" ~ string) | ("A[" ~ name ~ "]") }

@@ -87,7 +87,7 @@ impl<'a> KllFile<'a> {
                 }
                 Statement::Pixelmap((indices, map)) => {
                     for range in indices {
-                        for index in range {
+                        for index in range.start..=range.end {
                             kll.pixelmap.insert(index, map.clone());
                         }
                     }

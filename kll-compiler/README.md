@@ -15,6 +15,14 @@ Designed to be integrated into build.rs as a library or as a stand-alone utility
 See [kiibohd-firmware](https://github.com/kiibohd/kiibohd-firmware/blob/main/common/build.rs) for the primary use-case.
 
 
+## Pixel maps
+
+The native Rust emitter includes a `PIXEL_MAP` table for layer zero.
+Each entry identifies a pixel, its optional scancode, and the hardware
+channel indices and bit widths in declaration order. A declaration such as
+`P[9](40:8, 3:12, 22:8) : None;` describes a pixel without a switch. The
+table describes the hardware mapping for application code to consume.
+
 ## Testing
 
 ```bash
