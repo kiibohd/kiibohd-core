@@ -331,6 +331,7 @@ impl<
             TriggerEvent::Animation { .. }
                 | TriggerEvent::AnalogDistance { .. }
                 | TriggerEvent::AnalogDistanceMotion { .. }
+                | TriggerEvent::AnalogIntent { .. }
         ) {
             return self.layer_lookup_search::<LSIZE>(cache_lookup.0, cache_lookup.1, false);
         }

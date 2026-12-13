@@ -27,9 +27,9 @@ mod convert {
                 TriggerEvent::None => CapabilityRun::NoOp {
                     state: CapabilityEvent::None,
                 },
-                TriggerEvent::AnalogDistance { .. } | TriggerEvent::AnalogDistanceMotion { .. } => {
-                    analog::convert(event)
-                }
+                TriggerEvent::AnalogDistance { .. }
+                | TriggerEvent::AnalogDistanceMotion { .. }
+                | TriggerEvent::AnalogIntent { .. } => analog::convert(event),
                 TriggerEvent::AnalogVelocity { .. } => analog::convert(event),
                 TriggerEvent::AnalogAcceleration { .. } => analog::convert(event),
                 TriggerEvent::AnalogJerk { .. } => analog::convert(event),
@@ -51,9 +51,9 @@ mod convert {
                 TriggerEvent::None => 0,
                 TriggerEvent::Switch { .. } => 1,
                 TriggerEvent::HidLed { .. } => 2,
-                TriggerEvent::AnalogDistance { .. } | TriggerEvent::AnalogDistanceMotion { .. } => {
-                    3
-                }
+                TriggerEvent::AnalogDistance { .. }
+                | TriggerEvent::AnalogDistanceMotion { .. }
+                | TriggerEvent::AnalogIntent { .. } => 3,
                 TriggerEvent::AnalogVelocity { .. } => 4,
                 TriggerEvent::AnalogAcceleration { .. } => 5,
                 TriggerEvent::AnalogJerk { .. } => 6,
@@ -126,6 +126,13 @@ mod convert {
                                 val: val.saturating_sub(1),
                             }
                         }
+                        mode if mode == Depth::IntentAtLeast as u8 => {
+                            TriggerEvent::AnalogIntent { index, peak: val }
+                        }
+                        mode if mode == Depth::IntentBelow as u8 => TriggerEvent::AnalogIntent {
+                            index,
+                            peak: val.saturating_sub(1),
+                        },
                         _ => TriggerEvent::AnalogDistance { index, val },
                     }
                 }

@@ -610,6 +610,8 @@ fn hall_samples_preserve_previous_travel_for_kll_edges() {
     };
     let mut presses = 0;
     let mut releases = 0;
+    let mut intents = 0;
+    let mut peak = 0;
     let deep = entry.max_idle_value + 75;
     for sample in [
         entry.sensor_zero,
@@ -625,6 +627,11 @@ fn hall_samples_preserve_previous_travel_for_kll_edges() {
         let Some(sampled) = sensor.add::<IDLE_LIMIT>(sample) else {
             continue;
         };
+        peak = peak.max(sampled.analysis().unwrap().distance);
+        if let Some(intent) = sampled.intent_event(1) {
+            assert_eq!(intent, TriggerEvent::AnalogIntent { index: 1, peak });
+            intents += 1;
+        }
         for event in sampled.trigger_events::<5>(1, false) {
             if let TriggerEvent::AnalogDistanceMotion { previous, val, .. } = event {
                 assert_ne!(previous, val);
@@ -633,5 +640,5 @@ fn hall_samples_preserve_previous_travel_for_kll_edges() {
             }
         }
     }
-    assert_eq!((presses, releases), (1, 1));
+    assert_eq!((presses, releases, intents), (1, 1, 1));
 }

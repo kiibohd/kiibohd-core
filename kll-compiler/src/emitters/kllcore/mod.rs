@@ -148,10 +148,13 @@ impl<'a> KllCoreData<'a> {
                         continue;
                     }
                     let (index_type, index) = (u8::from(condition), condition.index());
-                    layer_lookup_hash
+                    let guides = layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
-                        .and_modify(|e| e.push(trigger_result_pos as u16))
-                        .or_insert_with(|| Vec::from([trigger_result_pos as u16]));
+                        .or_default();
+                    let guide = trigger_result_pos as u16;
+                    if !guides.contains(&guide) {
+                        guides.push(guide);
+                    }
                 }
             }
         }

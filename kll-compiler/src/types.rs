@@ -885,6 +885,8 @@ pub enum StateType {
     Analog(usize), // 0-100
     DepthPress,
     DepthRelease,
+    DepthIntentAtLeast,
+    DepthIntentBelow,
     #[doc(hidden)]
     DepthEdge(kll_core::trigger::Depth, i16),
     Variable(String),
@@ -959,6 +961,8 @@ impl FromStr for StateType {
             "UR" => Self::UniqueRelease,
             "DepthPress" => Self::DepthPress,
             "DepthRelease" => Self::DepthRelease,
+            "DepthIntentAtLeast" => Self::DepthIntentAtLeast,
+            "DepthIntentBelow" => Self::DepthIntentBelow,
 
             // Other
             "A" => Self::Activate,
@@ -995,6 +999,8 @@ impl fmt::Display for StateType {
             Self::Analog(v) => write!(f, "{}", v),
             Self::DepthPress => f.write_str("DepthPress"),
             Self::DepthRelease => f.write_str("DepthRelease"),
+            Self::DepthIntentAtLeast => f.write_str("DepthIntentAtLeast"),
+            Self::DepthIntentBelow => f.write_str("DepthIntentBelow"),
             Self::DepthEdge(edge, val) => write!(f, "{edge:?}:{val}"),
             Self::Variable(name) => f.write_str(name),
 

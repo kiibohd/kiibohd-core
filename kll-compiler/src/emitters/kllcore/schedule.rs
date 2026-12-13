@@ -62,7 +62,10 @@ impl TickTable {
                 StateType::Analog(_) => {
                     return Err(invalid("an analog level cannot have a duration"))
                 }
-                StateType::DepthPress | StateType::DepthRelease => {
+                StateType::DepthPress
+                | StateType::DepthRelease
+                | StateType::DepthIntentAtLeast
+                | StateType::DepthIntentBelow => {
                     let percent = match &state.time {
                         Some(ScheduleTime::Ticks(value)) => usize::try_from(*value).ok(),
                         Some(ScheduleTime::Variable(name)) => {
@@ -72,10 +75,11 @@ impl TickTable {
                     }
                     .filter(|value| (1..=100).contains(value))
                     .ok_or_else(|| invalid("a depth edge requires a percentage in 1..=100"))?;
-                    let edge = if state.kind == StateType::DepthPress {
-                        Depth::Press
-                    } else {
-                        Depth::Release
+                    let edge = match state.kind {
+                        StateType::DepthPress => Depth::Press,
+                        StateType::DepthRelease => Depth::Release,
+                        StateType::DepthIntentAtLeast => Depth::IntentAtLeast,
+                        _ => Depth::IntentBelow,
                     };
                     Some((edge, percent))
                 }

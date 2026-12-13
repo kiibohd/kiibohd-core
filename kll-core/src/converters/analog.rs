@@ -22,6 +22,7 @@ pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {
     match event {
         TriggerEvent::AnalogDistance { .. }
         | TriggerEvent::AnalogDistanceMotion { .. }
+        | TriggerEvent::AnalogIntent { .. }
         | TriggerEvent::AnalogVelocity { .. }
         | TriggerEvent::AnalogAcceleration { .. }
         | TriggerEvent::AnalogJerk { .. } => CapabilityRun::Analog {

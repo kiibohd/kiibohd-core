@@ -1131,6 +1131,8 @@ pub mod trigger {
         Level = 0,
         Press = 1,
         Release = 2,
+        IntentAtLeast = 3,
+        IntentBelow = 4,
     }
 
     /// AODO - Activate/On/Deactivate/Off
@@ -1336,6 +1338,11 @@ pub enum TriggerEvent {
         previous: i16,
         val: i16,
     } = 14,
+    /// Peak travel of a completed Hall switch press.
+    AnalogIntent {
+        index: u16,
+        peak: i16,
+    } = 15,
 }
 
 impl TriggerEvent {
@@ -1369,7 +1376,8 @@ impl TriggerEvent {
             TriggerEvent::Switch { index, .. } => *index,
             TriggerEvent::HidLed { index, .. } => (*index).into(),
             TriggerEvent::AnalogDistance { index, .. }
-            | TriggerEvent::AnalogDistanceMotion { index, .. } => *index,
+            | TriggerEvent::AnalogDistanceMotion { index, .. }
+            | TriggerEvent::AnalogIntent { index, .. } => *index,
             TriggerEvent::AnalogVelocity { index, .. } => *index,
             TriggerEvent::AnalogAcceleration { index, .. } => *index,
             TriggerEvent::AnalogJerk { index, .. } => *index,
@@ -1688,6 +1696,11 @@ impl TriggerCondition {
                         mode if mode == Depth::Level as u8 => distance >= *val,
                         mode if mode == Depth::Press as u8 => previous < *val && distance >= *val,
                         mode if mode == Depth::Release as u8 => previous >= *val && distance < *val,
+                        _ => false,
+                    },
+                    TriggerEvent::AnalogIntent { peak, .. } => match *reserved {
+                        mode if mode == Depth::IntentAtLeast as u8 => peak >= *val,
+                        mode if mode == Depth::IntentBelow as u8 => peak < *val,
                         _ => false,
                     },
                     _ => false,
