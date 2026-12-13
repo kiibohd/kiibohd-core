@@ -17,7 +17,7 @@ kll-core = { version = "0.1.9", path = "../kll-core", optional = true }
 log = { version = "^0.4", default-features = false }
 usb-device = "0.3.3"
 # Packed bitmap serialization from twitchyliquid64/usbd-hid#94.
-usbd-hid = { git = "https://github.com/haata/usbd-hid", rev = "5a16a36a82e698d1cee20f82317837a9155d5f56" }
+usbd-hid = { git = "https://github.com/twitchyliquid64/usbd-hid", rev = "f0753348985ebea21971d8480e0140d89dd31162" }
 
 [dev-dependencies]
 # NOTE: Enable this is you need to debug unit tests further

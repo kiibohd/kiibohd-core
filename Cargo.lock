@@ -804,7 +804,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid"
 version = "0.10.2"
-source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
+source = "git+https://github.com/twitchyliquid64/usbd-hid?rev=f0753348985ebea21971d8480e0140d89dd31162#f0753348985ebea21971d8480e0140d89dd31162"
 dependencies = [
  "defmt 1.2.0",
  "usb-device",
@@ -814,7 +814,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid-descriptors"
 version = "0.10.2"
-source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
+source = "git+https://github.com/twitchyliquid64/usbd-hid?rev=f0753348985ebea21971d8480e0140d89dd31162#f0753348985ebea21971d8480e0140d89dd31162"
 dependencies = [
  "bitfield",
 ]
@@ -822,7 +822,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid-macros"
 version = "0.10.2"
-source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
+source = "git+https://github.com/twitchyliquid64/usbd-hid?rev=f0753348985ebea21971d8480e0140d89dd31162#f0753348985ebea21971d8480e0140d89dd31162"
 dependencies = [
  "byteorder",
  "log",
