@@ -36,7 +36,7 @@ consumer = { "CONS" ~ (index | id) }
 system = { "SYS" ~ (index | id) }
 indicator = { "I" ~ (index | id) }
 layer = { layer_type ~ index }
-trig = { "T[" ~ number ~ "," ~ number ~ "]" }
+trig = { "T[" ~ number ~ "," ~ number ~ "]" ~ ("(" ~ number ~ ")")? }
 none = { "None" }
 key = { scancode | charcode | usbcode }
 
@@ -44,7 +44,8 @@ kv = { word ~ (":" ~ word)? }
 kvmap = { kv ~ ("," ~ kv)* }
 
 array = { name ~ "[" ~ number? ~ "]" }
-function = { name ~ "(" ~ kvmap? ~ ")" }
+function_args = { kv ~ ("," ~ kv)* }
+function = { name ~ "(" ~ function_args? ~ ")" }
 
 rhs = { value  ~ value* }
 lhs = _{ array | name | string }

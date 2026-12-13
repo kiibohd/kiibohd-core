@@ -453,3 +453,150 @@ fn resolves_native_default_and_partial_bindings() {
         Err(LayerError::UnknownUsbTrigger(name)) if name == "F"
     ));
 }
+
+#[test]
+fn schedules_shift_chords_in_both_press_orders_and_combined_hid_results() {
+    use crate::types::{ResultType, StateType};
+    let source = "S12 + S13 : Layer[1];\nS20 : U\"A\" + CONS\"VolumeUp\";\n";
+    let mut layers = [crate::parse(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    for code in [12, 13] {
+        // Three press permutations plus the independent release action.
+        assert_eq!(data.layer_lookup_hash[&(0, 1, code)].len(), 4);
+    }
+    let combo_actions: Vec<_> = layers[0]
+        .keymap
+        .iter()
+        .filter(|mapping| {
+            mapping
+                .2
+                .iter()
+                .all(|action| matches!(action.result, ResultType::Output(_)))
+        })
+        .collect();
+    assert_eq!(combo_actions.len(), 2);
+    for (mapping, expected) in combo_actions
+        .into_iter()
+        .zip([StateType::Press, StateType::Release])
+    {
+        assert_eq!(mapping.2.iter().count(), 2);
+        assert!(mapping
+            .2
+            .iter()
+            .all(|action| action.state.as_ref().unwrap().states[0].kind == expected));
+    }
+}
+
+#[test]
+fn normalizes_hid_aliases_and_emits_storage_commands() {
+    use crate::emitters::kllcore::resolve_layers_with_layout;
+    use kll_core::{Capability, CapabilityState, StorageOperation};
+
+    let parse = |src| crate::parse(src).unwrap().into_struct();
+    let base = parse("S82 : U\"P1\";\nS1 : U\"F10\";\n");
+    let partial = parse("U\"Keypad 1\" : U\"LANG1\";\nU\"F10\" : storage_control(2);\n");
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let layout = layouts.get_layout("base/base.json");
+    let mut layers =
+        resolve_layers_with_layout(&base, &Default::default(), &[partial], &layout).unwrap();
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 82)));
+    assert!(data.layer_lookup_hash.contains_key(&(1, 1, 1)));
+    assert!(data.trigger_result_hash.keys().any(|(_, results)| {
+        results.0.iter().flatten().any(|action| {
+            *action
+                == Capability::StorageControl {
+                    state: CapabilityState::Initial,
+                    loop_condition_index: 0,
+                    operation: StorageOperation::Defaults,
+                }
+        })
+    }));
+}
+
+#[test]
+fn translates_legacy_lighting_controls() {
+    use kll_core::pixel::{AnimationControl, GammaControl, LedControl};
+    use kll_core::Capability;
+
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let parsed = crate::parse(
+        "S1 : ledControl(3,255) + animation_control(4) + gamma(2) + ledControl(1,1);\n",
+    )
+    .unwrap();
+    let mut layer = parsed.into_struct();
+    layer.generate_state_scheduling();
+    let mut actions = layer.keymap[0]
+        .2
+        .iter()
+        .map(|action| action.kll_core_condition(&mut layouts));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelLedControl {
+            mode: LedControl::DisableLeds,
+            amount: 255,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelAnimationControl {
+            mode: AnimationControl::Reset,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelGammaControl {
+            mode: GammaControl::Toggle,
+            ..
+        })
+    ));
+    assert!(matches!(
+        actions.next(),
+        Some(Capability::PixelLedControl {
+            mode: LedControl::BrightnessIncrease,
+            amount: 1,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn emits_and_votes_on_factory_rotation_positions() {
+    use kll_core::{Capability, CapabilityState, TriggerCondition, TriggerEvent, Vote};
+
+    let source = "S1 : rotate(6, 1);\nT[21,6](4) : ledControl(1,15);\n";
+    let mut layer = crate::parse(source).unwrap().into_struct();
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(core::slice::from_mut(&mut layer), &mut layouts);
+    let rotation = TriggerCondition::Rotation {
+        index: 6,
+        position: 4,
+        loop_condition_index: 0,
+    };
+    assert_eq!(data.layer_lookup_hash[&(0, u8::from(rotation), 6)].len(), 1);
+    assert!(data.trigger_result_hash.keys().any(|(_, results)| {
+        results.0.iter().flatten().any(|action| {
+            *action
+                == Capability::Rotate {
+                    state: CapabilityState::Initial,
+                    loop_condition_index: 0,
+                    index: 6,
+                    increment: 1,
+                }
+        })
+    }));
+    for (position, matches) in [(3, false), (4, true), (5, false)] {
+        let event = TriggerEvent::Rotation {
+            index: 6,
+            position,
+            last_state: 0,
+        };
+        assert_eq!(
+            matches!(rotation.evaluate(event, &[0]), Vote::Positive),
+            matches
+        );
+    }
+}

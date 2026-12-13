@@ -523,6 +523,22 @@ pub enum Capability {
         loop_condition_index: u16,
         unicode: char,
     },
+    /// Load, save, or reset the board's persistent settings.
+    StorageControl {
+        state: CapabilityState,
+        loop_condition_index: u16,
+        operation: StorageOperation,
+    },
+}
+
+/// Factory KLL storage control arguments.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[repr(u8)]
+pub enum StorageOperation {
+    Load = 0,
+    Save = 1,
+    Defaults = 2,
 }
 
 impl Capability {
@@ -663,6 +679,12 @@ impl Capability {
                 state: state.event(event),
                 unicode: *unicode,
             },
+            Self::StorageControl {
+                state, operation, ..
+            } => CapabilityRun::StorageControl {
+                state: state.event(event),
+                operation: *operation,
+            },
         }
     }
 
@@ -754,6 +776,10 @@ impl Capability {
                 ..
             } => *loop_condition_index,
             Capability::HidioUnicodeState {
+                loop_condition_index,
+                ..
+            } => *loop_condition_index,
+            Capability::StorageControl {
                 loop_condition_index,
                 ..
             } => *loop_condition_index,
@@ -914,6 +940,11 @@ pub enum CapabilityRun {
         state: CapabilityEvent,
         unicode: char,
     },
+    /// Load, save, or reset the board's persistent settings.
+    StorageControl {
+        state: CapabilityEvent,
+        operation: StorageOperation,
+    },
 }
 
 impl CapabilityRun {
@@ -943,6 +974,7 @@ impl CapabilityRun {
             CapabilityRun::HidioOpenUrl { state, .. } => *state,
             CapabilityRun::HidioUnicodeString { state, .. } => *state,
             CapabilityRun::HidioUnicodeState { state, .. } => *state,
+            CapabilityRun::StorageControl { state, .. } => *state,
         }
     }
 }
@@ -1457,7 +1489,7 @@ pub enum TriggerCondition {
         /// Scanning loop condition (number of scanning loops attached to state condition)
         /// Lookup index
         loop_condition_index: u16,
-        /// Rotation direction (-1,+1)
+        /// Rotation event value, such as an encoder delta or a virtual position.
         position: i8,
     } = 13,
 }
@@ -1569,6 +1601,22 @@ impl TriggerCondition {
                     Vote::Insufficient
                 }
             }
+            TriggerCondition::Rotation {
+                position,
+                loop_condition_index,
+                ..
+            } => match event {
+                TriggerEvent::Rotation {
+                    position: actual,
+                    last_state,
+                    ..
+                } if actual == *position
+                    && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
+                {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
             _ => {
                 panic!("Unknown condition! Please fix.");
             }

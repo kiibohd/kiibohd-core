@@ -80,15 +80,21 @@ impl KLLParser {
         ))
     }
 
+    fn function_args(input: Node<'_>) -> Result<Vec<&str>> {
+        Ok(match_nodes!(input.into_children();
+            [kv(args)..] => args.map(|(argument, _)| argument).collect(),
+        ))
+    }
+
     fn function(input: Node) -> Result<Capability> {
         Ok(match_nodes!(input.into_children();
             [name(n)] => Capability {
                 function: n,
                 args: vec![],
             },
-            [name(n), kvmap(args)] => Capability {
+            [name(n), function_args(args)] => Capability {
                 function: n,
-                args: args.keys().copied().collect(), // xxx
+                args,
             }
         ))
     }

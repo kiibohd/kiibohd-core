@@ -536,3 +536,31 @@ fn layer_fallthrough_and_release_follow_controller_stack_order() {
     state.set_layer(2, layer::State::Shift);
     assert_eq!(state.lookup::<4>(key(trigger::Phro::Press)).unwrap().0, 2);
 }
+
+#[test]
+fn repeated_shift_edges_do_not_toggle_or_clear_other_flags() {
+    let lookup = LayerLookup::<16>::new(&[1, 1, 6, 0, 1, 0, 0], &[], &[], &[0, 0], &[0]);
+    let mut layers = LayerState::<16, 16, 4, 4, 8, 8, 8>::new(lookup, 0);
+    let shift = layer::State::Shift;
+    assert!(matches!(
+        layers.set_layer_flag(1, shift, true),
+        TriggerEvent::Layer {
+            state: trigger::LayerState::ShiftActivate,
+            ..
+        }
+    ));
+    assert_eq!(layers.set_layer_flag(1, shift, true), TriggerEvent::None);
+    assert!(matches!(
+        layers.set_layer_flag(1, shift, false),
+        TriggerEvent::Layer {
+            state: trigger::LayerState::ShiftDeactivate,
+            ..
+        }
+    ));
+    assert_eq!(layers.set_layer_flag(1, shift, false), TriggerEvent::None);
+
+    layers.set_layer_flag(1, layer::State::Lock, true);
+    layers.set_layer_flag(1, shift, true);
+    layers.set_layer_flag(1, shift, false);
+    assert_eq!(layers.layer_state(1), layer::State::Lock);
+}

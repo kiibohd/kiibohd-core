@@ -220,14 +220,50 @@ pub fn resolve_layers<'a>(
     default: &KllState<'a>,
     partials: &[KllState<'a>],
 ) -> Result<Vec<KllState<'a>>, LayerError> {
+    resolve_layers_inner(base, default, partials, None)
+}
+
+/// Resolve aliases such as Keypad 1 and P1 through the same HID usage table.
+pub fn resolve_layers_with_layout<'a>(
+    base: &KllState<'a>,
+    default: &KllState<'a>,
+    partials: &[KllState<'a>],
+    layout: &layouts_rs::Layout,
+) -> Result<Vec<KllState<'a>>, LayerError> {
+    resolve_layers_inner(base, default, partials, Some(layout))
+}
+
+fn resolve_layers_inner<'a>(
+    base: &KllState<'a>,
+    default: &KllState<'a>,
+    partials: &[KllState<'a>],
+    layout: Option<&layouts_rs::Layout>,
+) -> Result<Vec<KllState<'a>>, LayerError> {
     let scancodes = base.scancode_map();
     let resolve = |triggers: &mut TriggerList<'a>| -> Result<(), LayerError> {
         for trigger in triggers.0.iter_mut().flatten() {
             if let TriggerType::Key(Key::Usb(name)) = trigger.trigger {
-                let code = scancodes
-                    .get(name)
-                    .ok_or_else(|| LayerError::UnknownUsbTrigger(name.to_owned()))?;
-                trigger.trigger = TriggerType::Key(Key::Scancode(*code));
+                let code = if let Some(&code) = scancodes.get(name) {
+                    code
+                } else {
+                    let Some(layout) = layout else {
+                        return Err(LayerError::UnknownUsbTrigger(name.to_owned()));
+                    };
+                    let usage = Key::Usb(name)
+                        .value(layout)
+                        .ok_or_else(|| LayerError::UnknownUsbTrigger(name.to_owned()))?;
+                    let mut candidates = scancodes.iter().filter_map(|(&alias, &code)| {
+                        (Key::Usb(alias).value(layout) == Some(usage)).then_some(code)
+                    });
+                    let code = candidates
+                        .next()
+                        .ok_or_else(|| LayerError::UnknownUsbTrigger(name.to_owned()))?;
+                    if candidates.any(|other| other != code) {
+                        return Err(LayerError::AmbiguousUsbTrigger(name.to_owned()));
+                    }
+                    code
+                };
+                trigger.trigger = TriggerType::Key(Key::Scancode(code));
             }
         }
         Ok(())
@@ -251,6 +287,7 @@ pub fn resolve_layers<'a>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerError {
     UnknownUsbTrigger(String),
+    AmbiguousUsbTrigger(String),
     UnsupportedBinding(TriggerMode),
 }
 
