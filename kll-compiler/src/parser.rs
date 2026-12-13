@@ -346,20 +346,28 @@ impl KLLParser {
             }
         ))
     }
+    fn pixel_channel(input: Node) -> Result<(usize, usize)> {
+        Ok(match_nodes!(input.into_children();
+            [number(index), number(bits)] => (index, bits),
+        ))
+    }
+    fn pixel_channels(input: Node) -> Result<Vec<(usize, usize)>> {
+        Ok(match_nodes!(input.into_children();
+            [pixel_channel(channels)..] => channels.collect(),
+        ))
+    }
     fn pixelmap(input: Node) -> Result<Statement> {
         Ok(match_nodes!(input.into_children();
-            [range((start, end)), kvmap(channelmap), scancode(scancode)] => {
-                let pixel = PixelDef::new(channelmap, Some(scancode));
+            [range((start, end)), pixel_channels(channels), scancode(scancode)] => {
+                let pixel = PixelDef { channels, scancode: Some(scancode) };
                 Statement::Pixelmap((vec![ Range { start, end } ], pixel))
             },
-            [pixel(indices), kvmap(channelmap), _none] => {
-                let pixel = PixelDef::new(channelmap, None);
-                Statement::Pixelmap((indices, pixel))
+            [pixel(indices), pixel_channels(channels), none(_)] => {
+                Statement::Pixelmap((indices, PixelDef { channels, scancode: None }))
             },
-            [pixel(indices), kvmap(channelmap), scancode(scancode)] => {
-                let pixel = PixelDef::new(channelmap, Some(scancode));
-                Statement::Pixelmap((indices, pixel))
-            }
+            [pixel(indices), pixel_channels(channels), scancode(scancode)] => {
+                Statement::Pixelmap((indices, PixelDef { channels, scancode: Some(scancode) }))
+            },
         ))
     }
     fn animdef(input: Node) -> Result<Statement> {

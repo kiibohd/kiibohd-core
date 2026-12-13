@@ -24,6 +24,14 @@ cargo test
 RUST_LOG=trace cargo test emitters::kllcore::test::layer_lookup_simple -- --nocapture
 ```
 
+## Pixel maps
+
+The native Rust emitter includes a `PIXEL_MAP` table for layer zero.
+Each entry identifies a pixel, its optional scancode, and the hardware
+channel indices and bit widths in declaration order. A declaration such as
+`P[9](40:8, 3:12, 22:8) : None;` describes a pixel without a switch. The
+table describes the hardware mapping for application code to consume.
+
 ## License
 
 Licensed under either of

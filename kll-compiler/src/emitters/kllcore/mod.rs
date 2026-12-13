@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
 
+mod pixelmap;
 mod test;
 
 /// Key: (trigger_condition_guide, result_capability_guide)
@@ -166,6 +167,8 @@ impl<'a> KllCoreData<'a> {
         for elem in &self.raw_layer_lookup {
             raw_layer_lookup += &format!("{}, ", elem).to_string();
         }
+
+        pixelmap::write_rust(&mut file, self.layers.first())?;
 
         file.write_all(
             &format!(
