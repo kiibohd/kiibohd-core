@@ -149,7 +149,13 @@ fn test_mouse_descriptor() {
 mod reports {
     use crate::{CtrlState, HidInterface, KeyState, LedState, MouseState};
     use heapless::spsc::Queue;
-    use std::{sync::Mutex, vec::Vec};
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Mutex,
+        },
+        vec::Vec,
+    };
     use usb_device::{
         bus::{PollResult, UsbBus, UsbBusAllocator},
         device::{UsbDeviceBuilder, UsbVidPid},
@@ -162,6 +168,7 @@ mod reports {
     struct Bus {
         next: usize,
         packets: Mutex<Vec<Vec<u8>>>,
+        blocked: AtomicBool,
     }
 
     impl UsbBus for Bus {
@@ -183,6 +190,9 @@ mod reports {
         fn reset(&self) {}
         fn set_device_address(&self, _: u8) {}
         fn write(&self, _: EndpointAddress, bytes: &[u8]) -> usb_device::Result<usize> {
+            if self.blocked.load(Ordering::Relaxed) {
+                return Err(UsbError::WouldBlock);
+            }
             self.packets.lock().unwrap().push(bytes.to_vec());
             Ok(bytes.len())
         }
@@ -279,6 +289,7 @@ mod reports {
         let keys_6kro = hid.kbd_6kro_report.keycodes;
         assert_eq!(keys_6kro, [5, 6, 7, 8, 9, 0]);
         assert_eq!(hid.mouse_report.buttons, 0);
+        hid.push().unwrap();
         keys.enqueue(KeyState::Clear).unwrap();
         mouse.enqueue(MouseState::Clear).unwrap();
         ctrl.enqueue(CtrlState::Clear).unwrap();
@@ -297,5 +308,130 @@ mod reports {
         assert_eq!(leds.dequeue(), Some(LedState::Deactivate(3)));
         hid.pull();
         assert_eq!(leds.dequeue(), Some(LedState::Deactivate(5)));
+    }
+
+    #[cfg(feature = "kll-core")]
+    #[test]
+    fn rtic_keyboard_reports_preserve_taps_and_modifier_holds_in_both_protocols() {
+        use crate::enqueue_keyboard_event;
+        use kll_core::{kll_hid::Keyboard, CapabilityEvent, CapabilityRun};
+        use std::vec;
+
+        for (protocol, config) in [
+            (HidProtocolMode::Boot, ProtocolModeConfig::ForceBoot),
+            (HidProtocolMode::Report, ProtocolModeConfig::ForceReport),
+        ] {
+            use Keyboard::{Keypad0, Keypad1, Keypad3, LeftShift, RightShift, A};
+            let alloc = UsbBusAllocator::new(Bus::default());
+            let mut keys = Queue::<_, 25>::new();
+            let mut leds = Queue::<_, 3>::new();
+            let mut mouse = Queue::<_, 8>::new();
+            let mut ctrl = Queue::<_, 8>::new();
+            let (mut keys, keys_rx) = keys.split();
+            let (leds_tx, _) = leds.split();
+            let (_, mouse_rx) = mouse.split();
+            let (_, ctrl_rx) = ctrl.split();
+            let mut hid = HidInterface::new(
+                &alloc,
+                HidCountryCode::NotSupported,
+                keys_rx,
+                leds_tx,
+                mouse_rx,
+                ctrl_rx,
+            );
+            let device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0x308f, 0x0013)).build();
+            let bus = device.bus();
+            hid.set_kbd_protocol_mode(protocol, config);
+            hid.push().unwrap();
+            bus.packets.lock().unwrap().clear();
+
+            let mut enqueue = |events: &[(Keyboard, bool)]| {
+                for &(id, pressed) in events {
+                    let state = if pressed {
+                        CapabilityEvent::Initial
+                    } else {
+                        CapabilityEvent::Last
+                    };
+                    enqueue_keyboard_event(CapabilityRun::HidKeyboard { state, id }, &mut keys)
+                        .unwrap();
+                }
+            };
+            let take_reports = || {
+                core::mem::take(&mut *bus.packets.lock().unwrap())
+                    .into_iter()
+                    .map(|packet| {
+                        [A, Keypad0, Keypad1, Keypad3, LeftShift, RightShift]
+                            .into_iter()
+                            .filter(|&usage| {
+                                let key = usage as usize;
+                                match protocol {
+                                    HidProtocolMode::Boot if key >= 0xe0 => {
+                                        packet[0] & (1 << (key - 0xe0)) != 0
+                                    }
+                                    HidProtocolMode::Boot => packet[2..].contains(&(key as u8)),
+                                    HidProtocolMode::Report => {
+                                        packet[(key - 1) / 8] & (1 << ((key - 1) % 8)) != 0
+                                    }
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            enqueue(&[(RightShift, true)]);
+            assert!(hid.update());
+            hid.push().unwrap();
+            assert_eq!(take_reports(), [vec![RightShift]]);
+
+            enqueue(&[(RightShift, true), (LeftShift, true), (A, true)]);
+            assert!(hid.update());
+            hid.push().unwrap();
+            assert_eq!(take_reports(), [vec![A, LeftShift, RightShift]]);
+
+            enqueue(&[(RightShift, false), (LeftShift, false), (A, false)]);
+            assert!(hid.update());
+            hid.push().unwrap();
+            assert_eq!(take_reports(), [vec![RightShift]]);
+
+            enqueue(&[
+                (Keypad0, true),
+                (Keypad0, false),
+                (Keypad1, true),
+                (Keypad1, false),
+                (Keypad3, true),
+                (Keypad3, false),
+                (Keypad3, true),
+                (Keypad3, false),
+            ]);
+            bus.blocked.store(true, Ordering::Relaxed);
+            for _ in 0..3 {
+                assert!(hid.update());
+                assert_eq!(hid.push(), Err(UsbError::WouldBlock));
+            }
+            assert!(take_reports().is_empty());
+            bus.blocked.store(false, Ordering::Relaxed);
+            for _ in 0..6 {
+                assert!(hid.update());
+                hid.push().unwrap();
+            }
+            assert!(!hid.update());
+            assert_eq!(
+                take_reports(),
+                [
+                    vec![Keypad0, RightShift],
+                    vec![Keypad1, RightShift],
+                    vec![Keypad3, RightShift],
+                    vec![RightShift],
+                    vec![Keypad3, RightShift],
+                    vec![RightShift],
+                ]
+            );
+
+            enqueue(&[(RightShift, false)]);
+            assert!(hid.update());
+            hid.push().unwrap();
+            assert_eq!(take_reports(), [Vec::new()]);
+        }
     }
 }

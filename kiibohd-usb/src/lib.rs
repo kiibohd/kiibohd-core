@@ -42,6 +42,10 @@ pub enum KeyState {
     Press(u8),
     /// Release the given USB HID Keyboard code
     Release(u8),
+    /// Acquire one held reference to a USB HID modifier.
+    AcquireModifier(u8),
+    /// Release one held reference to a USB HID modifier.
+    ReleaseModifier(u8),
     /// Clear all currently pressed USB HID Keyboard codes
     Clear,
     /// Unknown state, used for errors
@@ -100,6 +104,28 @@ pub enum UsbState {
     Activate(u8),
     /// HID Lock LED Deactivates
     Deactivate(u8),
+}
+
+#[derive(Clone, Copy, Default)]
+struct KeyboardModifiers {
+    direct: u8,
+    held: [u8; 8],
+}
+
+impl KeyboardModifiers {
+    fn update(&mut self, event: KeyState, key: u8) -> bool {
+        let index = usize::from(key - 0xe0);
+        let bit = 1 << index;
+        let held = &mut self.held[index];
+        match event {
+            KeyState::Press(_) => self.direct |= bit,
+            KeyState::Release(_) => self.direct &= !bit,
+            KeyState::AcquireModifier(_) => *held = held.saturating_add(1),
+            KeyState::ReleaseModifier(_) => *held = held.saturating_sub(1),
+            _ => unreachable!(),
+        }
+        self.direct & bit != 0 || *held != 0
+    }
 }
 
 /// USB HID Combination Interface
@@ -220,6 +246,8 @@ pub struct HidInterface<
     kbd_nkro_report: KeyboardNkroReport,
     kbd_consumer: Consumer<'a, KeyState, KBD_SIZE>,
     kbd_updated: bool,
+    kbd_staged: bool,
+    kbd_modifiers: KeyboardModifiers,
     kbd_led_producer: Producer<'a, LedState, KBD_LED_SIZE>,
     kbd_led_state: u8,
     kbd_led_pending: u8,
@@ -255,10 +283,13 @@ impl<
         #[cfg(feature = "mouse")] mouse_consumer: Consumer<'a, MouseState, MOUSE_SIZE>,
         ctrl_consumer: Consumer<'a, CtrlState, CTRL_SIZE>,
     ) -> HidInterface<'a, B, KBD_SIZE, KBD_LED_SIZE, MOUSE_SIZE, CTRL_SIZE> {
+        // Match the 1 ms RTIC matrix scan so long macros can deliver each
+        // press and release without overrunning the report queue.
+        const KEYBOARD_POLL_INTERVAL_MS: u8 = 1;
         let kbd_6kro = HIDClass::new_ep_in_with_settings(
             alloc,
             KeyboardReport::desc(),
-            10,
+            KEYBOARD_POLL_INTERVAL_MS,
             HidClassSettings {
                 subclass: HidSubClass::Boot,
                 protocol: HidProtocol::Keyboard,
@@ -269,7 +300,7 @@ impl<
         let kbd_nkro = HIDClass::new_ep_in_with_settings(
             alloc,
             KeyboardNkroReport::desc(),
-            10,
+            KEYBOARD_POLL_INTERVAL_MS,
             HidClassSettings {
                 subclass: HidSubClass::NoSubClass,
                 protocol: HidProtocol::Keyboard,
@@ -298,6 +329,8 @@ impl<
             },
             kbd_consumer,
             kbd_updated: true,
+            kbd_staged: false,
+            kbd_modifiers: KeyboardModifiers::default(),
             kbd_led_producer,
             kbd_led_state: 0,
             kbd_led_pending: 0,
@@ -410,59 +443,88 @@ impl<
     }
 
     fn update_kbd(&mut self) {
-        // Empty kbd queue
-        loop {
-            match self.kbd_consumer.dequeue() {
-                Some(state) => {
-                    self.kbd_updated = true;
-                    debug!("kbd: {:?}", state);
-                    match state {
-                        KeyState::Press(key @ 1..=0xe7) => {
-                            if key >= 0xe0 {
-                                self.kbd_6kro_report.modifier |= 1 << (key - 0xe0);
-                            } else if !self.kbd_6kro_report.keycodes.contains(&key) {
-                                if let Some(slot) = self
-                                    .kbd_6kro_report
-                                    .keycodes
-                                    .iter_mut()
-                                    .find(|slot| **slot == 0)
-                                {
-                                    *slot = key;
-                                }
-                            }
-                            self.nkro_bit(key, true);
-                        }
-                        KeyState::Release(key @ 1..=0xe7) => {
-                            if key >= 0xe0 {
-                                self.kbd_6kro_report.modifier &= !(1 << (key - 0xe0));
-                            } else if let Some(index) = self
-                                .kbd_6kro_report
-                                .keycodes
-                                .iter()
-                                .position(|&code| code == key)
-                            {
-                                self.kbd_6kro_report.keycodes[index..].rotate_left(1);
-                                self.kbd_6kro_report.keycodes[5] = 0;
-                            }
-                            self.nkro_bit(key, false);
-                        }
-                        KeyState::Clear => {
-                            self.kbd_updated = true;
+        // Preserve the prepared report until the USB endpoint accepts it.
+        if self.kbd_staged {
+            return;
+        }
 
-                            // - 6KRO -
-                            self.kbd_6kro_report.modifier = 0;
-                            self.kbd_6kro_report.keycodes = [0; 6];
-
-                            // - NKRO -
-                            self.kbd_nkro_report.keybitmap = [0; 29];
-                        }
-                        KeyState::Press(_) | KeyState::Release(_) | KeyState::Unknown => {}
-                    }
+        let mut changed = [0; 29];
+        while let Some(&event) = self.kbd_consumer.peek() {
+            if event == KeyState::Clear {
+                if self.kbd_staged {
+                    break;
                 }
-                None => {
-                    return;
-                }
+                self.kbd_consumer.dequeue();
+                self.kbd_modifiers = KeyboardModifiers::default();
+                self.kbd_6kro_report.modifier = 0;
+                self.kbd_6kro_report.keycodes = [0; 6];
+                self.kbd_nkro_report.keybitmap = [0; 29];
+                self.kbd_updated = true;
+                self.kbd_staged = true;
+                break;
             }
+
+            let (key, mut pressed) = match event {
+                KeyState::Press(key @ 1..=0xe7) => (key, true),
+                KeyState::Release(key @ 1..=0xe7) => (key, false),
+                KeyState::AcquireModifier(key @ 0xe0..=0xe7)
+                | KeyState::ReleaseModifier(key @ 0xe0..=0xe7) => (key, false),
+                _ => {
+                    self.kbd_consumer.dequeue();
+                    continue;
+                }
+            };
+            let mut modifiers = self.kbd_modifiers;
+            if key >= 0xe0 {
+                pressed = modifiers.update(event, key);
+            }
+            let byte = usize::from((key - 1) / 8);
+            let bit = 1 << ((key - 1) % 8);
+            let was_pressed = self.kbd_nkro_report.keybitmap[byte] & bit != 0;
+            let edge = was_pressed != pressed;
+            // Coalesce independent keys into one report, but never undo a
+            // usage transition before the host has received it.
+            if edge && changed[byte] & bit != 0 {
+                break;
+            }
+            self.kbd_consumer.dequeue();
+            self.kbd_modifiers = modifiers;
+            if !edge {
+                continue;
+            }
+            changed[byte] |= bit;
+            self.kbd_updated = true;
+            self.kbd_staged = true;
+            self.nkro_bit(key, pressed);
+            self.update_boot_key(key, pressed);
+        }
+    }
+
+    fn update_boot_key(&mut self, key: u8, pressed: bool) {
+        if key >= 0xe0 {
+            let bit = 1 << (key - 0xe0);
+            if pressed {
+                self.kbd_6kro_report.modifier |= bit;
+            } else {
+                self.kbd_6kro_report.modifier &= !bit;
+            }
+        } else if pressed {
+            if let Some(slot) = self
+                .kbd_6kro_report
+                .keycodes
+                .iter_mut()
+                .find(|slot| **slot == 0)
+            {
+                *slot = key;
+            }
+        } else if let Some(index) = self
+            .kbd_6kro_report
+            .keycodes
+            .iter()
+            .position(|&code| code == key)
+        {
+            self.kbd_6kro_report.keycodes[index..].rotate_left(1);
+            self.kbd_6kro_report.keycodes[5] = 0;
         }
     }
 
@@ -622,10 +684,9 @@ impl<
     ///
     /// NOTE: You must call update() first before calling push().
     ///
-    /// Returns possibly returns UsbError::WouldBlock in which case the
-    /// USB buffer is full and you should call push before queuing up more
-    /// keypresses. Normally it's safe to add more events; however, it's possible
-    /// you may lose an event (very slim chance).
+    /// Returns UsbError::WouldBlock when the endpoint is full. Retry the
+    /// pending report after the host accepts the previous transfer. Later
+    /// keyboard changes remain in the queue until this report is sent.
     pub fn push(&mut self) -> Result<(), UsbError> {
         // Send keyboard report
         if self.kbd_updated {
@@ -641,6 +702,7 @@ impl<
                 }
             }
             self.kbd_updated = false;
+            self.kbd_staged = false;
         }
 
         // Push consumer and system control reports
@@ -791,28 +853,34 @@ pub fn enqueue_keyboard_event<const KBD_SIZE: usize>(
     cap_run: kll_core::CapabilityRun,
     kbd_producer: &mut Producer<KeyState, KBD_SIZE>,
 ) -> Result<(), KeyState> {
-    match cap_run {
+    let (key, pressed) = match cap_run {
         kll_core::CapabilityRun::HidKeyboard { state, id } => match state {
-            kll_core::CapabilityEvent::Initial => kbd_producer.enqueue(KeyState::Press(id as u8)),
-            kll_core::CapabilityEvent::Last => kbd_producer.enqueue(KeyState::Release(id as u8)),
-            _ => Ok(()),
+            kll_core::CapabilityEvent::Initial => (id as u8, true),
+            kll_core::CapabilityEvent::Last => (id as u8, false),
+            _ => return Ok(()),
         },
         kll_core::CapabilityRun::HidKeyboardState {
             state,
             id,
             key_state,
         } => match state {
-            kll_core::CapabilityEvent::Initial => kbd_producer.enqueue(match key_state {
-                kll_core::hid::State::Active => KeyState::Press(id as u8),
-                kll_core::hid::State::Inactive => KeyState::Release(id as u8),
-            }),
-            _ => Ok(()),
+            kll_core::CapabilityEvent::Initial => {
+                (id as u8, key_state == kll_core::hid::State::Active)
+            }
+            _ => return Ok(()),
         },
         _ => {
             error!("Unknown CapabilityRun for Keyboard: {:?}", cap_run);
-            Err(KeyState::Unknown)
+            return Err(KeyState::Unknown);
         }
-    }
+    };
+    let event = match (key, pressed) {
+        (0xe0..=0xe7, true) => KeyState::AcquireModifier(key),
+        (0xe0..=0xe7, false) => KeyState::ReleaseModifier(key),
+        (_, true) => KeyState::Press(key),
+        (_, false) => KeyState::Release(key),
+    };
+    kbd_producer.enqueue(event)
 }
 
 #[cfg(feature = "kll-core")]

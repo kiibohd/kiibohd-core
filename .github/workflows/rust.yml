@@ -21,6 +21,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - run: cargo test --locked -p kiibohd-usb --features kll-core
       - run: cargo udeps --locked --workspace --all-targets
       - run: cargo check --locked --workspace --target thumbv7em-none-eabi
       - run: cargo check --manifest-path kiibohd-core-ffi/Cargo.toml --features lib --target thumbv7em-none-eabi

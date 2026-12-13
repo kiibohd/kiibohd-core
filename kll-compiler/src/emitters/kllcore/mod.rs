@@ -81,7 +81,8 @@ impl<'a> KllCoreData<'a> {
         let mut raw_layer_lookup: Vec<u8> = Vec::new();
 
         for (layer_index, layer) in layers.iter_mut().enumerate() {
-            // Generate explicit state in layer
+            // A result sequence is started once and taps its implicit keys.
+            events::prepare_keyboard_sequences(layer);
             layer.generate_state_scheduling();
             let mut lowered = layer.clone();
             events::prepare(&mut lowered, &led_layout, &animation_names)?;
