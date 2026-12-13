@@ -36,16 +36,20 @@ pub(super) fn resolve_indicator<'a>(layout: &Layout, name: &str) -> io::Result<T
 
 pub(super) fn prepare_keyboard_sequences(layer: &mut KllState<'_>) {
     for mapping in &mut layer.keymap {
-        let implicit_keyboard = mapping.2.0.iter().flatten().any(|action| {
-            action.state.is_none()
-                && matches!(action.result, ResultType::Output(Key::Usb(_) | Key::Char(_)))
+        let has_keyboard = mapping.2 .0.iter().flatten().any(|action| {
+            matches!(
+                action.result,
+                ResultType::Output(Key::Usb(_) | Key::Char(_))
+            )
         });
-        if mapping.2.0.len() <= 1 || !implicit_keyboard {
+        if mapping.2 .0.len() <= 1 || !has_keyboard {
             continue;
         }
-        for trigger in mapping.0.0.iter_mut().flatten() {
+        for trigger in mapping.0 .0.iter_mut().flatten() {
             if matches!(trigger.trigger, TriggerType::Key(_)) {
-                trigger.state.get_or_insert_with(|| explicit(StateType::Press));
+                trigger
+                    .state
+                    .get_or_insert_with(|| explicit(StateType::Press));
             }
         }
         schedule_actions(mapping);
