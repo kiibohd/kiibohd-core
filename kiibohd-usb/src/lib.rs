@@ -122,7 +122,7 @@ impl KeyboardModifiers {
             KeyState::Release(_) => self.direct &= !bit,
             KeyState::AcquireModifier(_) => *held = held.saturating_add(1),
             KeyState::ReleaseModifier(_) => *held = held.saturating_sub(1),
-            _ => unreachable!(),
+            _ => core::unreachable!(),
         }
         self.direct & bit != 0 || *held != 0
     }
