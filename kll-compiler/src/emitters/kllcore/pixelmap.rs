@@ -51,7 +51,6 @@ fn invalid(message: impl Into<String>) -> io::Error {
 mod tests {
     use super::*;
     use crate::types::KllFile;
-    use std::str::FromStr;
 
     #[test]
     fn emits_key_and_underglow_pixels_in_sorted_pixel_and_authored_channel_order() {
