@@ -1,8 +1,9 @@
 use clap::{Args, Parser, Subcommand};
 use kll_compiler::emitters::{kiibohd, kllcore};
 use kll_compiler::{Filestore, KllGroups, Layouts};
-use std::io;
-use std::path::PathBuf;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 #[derive(Debug, Parser)]
 #[clap(author, version, about)]
@@ -41,6 +42,22 @@ enum Emitter {
     },
     /// Generate Rust tables or a binary image for kll-core.
     KiibohdCore(CoreOutput),
+    /// Export the compiled native tables as JSON.
+    Json {
+        /// Directory containing the HID usage layouts.
+        #[clap(long, default_value = "layouts")]
+        layouts: PathBuf,
+
+        /// File to write.
+        #[clap(long)]
+        json_output: PathBuf,
+    },
+    /// Combine the KLL source files into a base and ordered overlay files.
+    Kll {
+        /// Directory for the regrouped KLL sources.
+        #[clap(long)]
+        kll_output_dir: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -87,22 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.emitter {
         Emitter::Kiibohd { map_output } => kiibohd::write(&map_output, &groups),
         Emitter::KiibohdCore(output) => {
-            let mut base = groups.basemap();
-            let mut variables = groups.config().variables;
-            variables.extend(base.variables);
-            base.variables = variables;
-            let default = groups.defaultmap();
-            let partials = partial
-                .iter()
-                .map(|file| filestore.get_file(file))
-                .collect::<Vec<_>>();
-            let mut layouts = Layouts::from_dir(output.layouts);
-            let layout = layouts.get_layout("base/base.json");
-            let mut layers = kllcore::resolve_layers_with_layout(
-                &base, &default, &partials, &layout,
-            )
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
-            let data = kllcore::KllCoreData::try_new(&mut layers, &mut layouts)?;
+            let data = compile_native(&groups, &filestore, partial, output.layouts)?;
             if let Some(path) = output.rs_output {
                 data.rust(&path)?;
             }
@@ -110,8 +112,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 data.binary(&path)?;
             }
         }
+        Emitter::Json {
+            layouts,
+            json_output,
+        } => {
+            let data = compile_native(&groups, &filestore, partial, layouts)?;
+            let document = json!({
+                "version": 1,
+                "trigger_guides": data.trigger_guides,
+                "result_guides": data.result_guides,
+                "trigger_result_mapping": data.trigger_result_map,
+                "layer_lookup": data.raw_layer_lookup,
+                "loop_condition_lookup": data.loop_condition_lookup,
+            });
+            serde_json::to_writer_pretty(fs::File::create(json_output)?, &document)?;
+        }
+        Emitter::Kll { kll_output_dir } => {
+            fs::create_dir_all(&kll_output_dir)?;
+            write_kll_group(
+                &filestore,
+                &kll_output_dir.join("base.kll"),
+                args.config.iter().chain(&args.base),
+            )?;
+            write_kll_group(
+                &filestore,
+                &kll_output_dir.join("default.kll"),
+                &args.default,
+            )?;
+            for (index, path) in partial.iter().enumerate() {
+                let output = kll_output_dir.join(format!("layer-{}.kll", index + 1));
+                write_kll_group(&filestore, &output, [path])?;
+            }
+        }
     }
     Ok(())
+}
+
+fn compile_native<'a>(
+    groups: &KllGroups<'a>,
+    filestore: &'a Filestore,
+    partial: &[PathBuf],
+    layouts: PathBuf,
+) -> io::Result<kllcore::KllCoreData<'a>> {
+    let mut base = groups.basemap();
+    let mut variables = groups.config().variables;
+    variables.extend(base.variables);
+    base.variables = variables;
+    let default = groups.defaultmap();
+    let partials = partial
+        .iter()
+        .map(|file| filestore.get_file(file))
+        .collect::<Vec<_>>();
+    let mut layouts = Layouts::from_dir(layouts);
+    let layout = layouts.get_layout("base/base.json");
+    let mut layers = kllcore::resolve_layers_with_layout(&base, &default, &partials, &layout)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("{error:?}")))?;
+    kllcore::KllCoreData::try_new(&mut layers, &mut layouts)
+}
+
+fn write_kll_group<'a>(
+    filestore: &Filestore,
+    output: &Path,
+    files: impl IntoIterator<Item = &'a PathBuf>,
+) -> io::Result<()> {
+    let mut source = String::new();
+    for file in files {
+        let text = filestore
+            .source(file)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, file.display().to_string()))?;
+        source.push_str(text);
+        if !source.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    fs::write(output, source)
 }
 
 #[cfg(test)]

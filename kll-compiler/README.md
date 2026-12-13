@@ -33,7 +33,11 @@ kll-compiler --base board.kll --default default.kll kiibohd-core \
 ```
 
 Either output is sufficient. The C keymap emitter has its own subcommand,
-`kiibohd --map-output generatedKeymap.h`.
+`kiibohd --map-output generatedKeymap.h`. Use `json --json-output layout.json`
+to export the same native tables in a versioned JSON object. The legacy
+C configurator has its own JSON format. Use `kll --kll-output-dir generated`
+to collect configuration and base sources into `base.kll`, default overlays
+into `default.kll`, and partial layers into `layer-N.kll` in input order.
 
 KLLB version 1 begins with the four bytes `KLLB` and a little-endian 32-bit
 version. The next five little-endian 32-bit offset and byte-length pairs

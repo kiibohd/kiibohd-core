@@ -892,6 +892,7 @@ dependencies = [
  "pest",
  "pest_consume",
  "pest_derive",
+ "serde_json",
 ]
 
 [[package]]

@@ -357,8 +357,12 @@ impl Filestore {
     }
 
     pub fn get_file<'a>(&'a self, path: &Path) -> KllState<'a> {
-        let raw_text = self.files.get(path).unwrap();
-        parse(raw_text).unwrap().into_struct()
+        parse(self.source(path).unwrap()).unwrap().into_struct()
+    }
+
+    /// Original source of a previously loaded file.
+    pub fn source(&self, path: &Path) -> Option<&str> {
+        self.files.get(path).map(String::as_str)
     }
 }
 
