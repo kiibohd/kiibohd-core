@@ -6,29 +6,29 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 #[derive(Debug, Parser)]
-#[clap(author, version, about)]
+#[command(author, version, about)]
 struct Cli {
     /// Print the parsed configuration and maps.
-    #[clap(short, long, global = true)]
+    #[arg(short, long, global = true)]
     debug: bool,
 
     /// Load a configuration file before the base map.
-    #[clap(long, global = true)]
+    #[arg(long, global = true)]
     config: Vec<PathBuf>,
 
     /// Load a physical base map.
-    #[clap(long, global = true)]
+    #[arg(long, global = true)]
     base: Vec<PathBuf>,
 
     /// Apply a file to the default layer.
-    #[clap(long, global = true)]
+    #[arg(long, global = true)]
     default: Vec<PathBuf>,
 
     /// Apply a file as a separate partial layer.
-    #[clap(short, long, global = true)]
+    #[arg(short, long, global = true)]
     partial: Vec<PathBuf>,
 
-    #[clap(subcommand)]
+    #[command(subcommand)]
     emitter: Emitter,
 }
 
@@ -37,7 +37,7 @@ enum Emitter {
     /// Generate a keymap header for the C firmware.
     Kiibohd {
         /// File to write.
-        #[clap(long, default_value = "generatedKeymap.h")]
+        #[arg(long, default_value = "generatedKeymap.h")]
         map_output: PathBuf,
     },
     /// Generate Rust tables or a binary image for kll-core.
@@ -45,34 +45,34 @@ enum Emitter {
     /// Export the compiled native tables as JSON.
     Json {
         /// Directory containing the HID usage layouts.
-        #[clap(long, default_value = "layouts")]
+        #[arg(long, default_value = "layouts")]
         layouts: PathBuf,
 
         /// File to write.
-        #[clap(long)]
+        #[arg(long)]
         json_output: PathBuf,
     },
     /// Combine the KLL source files into a base and ordered overlay files.
     Kll {
         /// Directory for the regrouped KLL sources.
-        #[clap(long)]
+        #[arg(long)]
         kll_output_dir: PathBuf,
     },
 }
 
 #[derive(Debug, Args)]
-#[clap(group(clap::ArgGroup::new("output").required(true).multiple(true)))]
+#[command(group(clap::ArgGroup::new("output").required(true).multiple(true)))]
 struct CoreOutput {
     /// Directory containing the HID usage layouts.
-    #[clap(long, default_value = "layouts")]
+    #[arg(long, default_value = "layouts")]
     layouts: PathBuf,
 
     /// Generate Rust constants.
-    #[clap(long, group = "output")]
+    #[arg(long, group = "output")]
     rs_output: Option<PathBuf>,
 
     /// Generate a KLLB firmware layout image.
-    #[clap(long, group = "output")]
+    #[arg(long, group = "output")]
     bin_output: Option<PathBuf>,
 }
 
@@ -203,6 +203,8 @@ mod tests {
             "kll-compiler",
             "--base",
             "base.kll",
+            "--base",
+            "board.kll",
             "kiibohd-core",
             "--partial",
             "fn.kll",
@@ -212,6 +214,10 @@ mod tests {
             "layout.bin",
         ])
         .unwrap();
+        assert_eq!(
+            cli.base,
+            [PathBuf::from("base.kll"), PathBuf::from("board.kll")]
+        );
         assert_eq!(cli.partial, [PathBuf::from("fn.kll")]);
         let Emitter::KiibohdCore(output) = cli.emitter else {
             panic!("wrong emitter")

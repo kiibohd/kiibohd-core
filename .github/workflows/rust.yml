@@ -51,3 +51,4 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          cargo check --locked --lib --no-default-features
