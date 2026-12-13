@@ -5,6 +5,8 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
+mod pixelmap;
+
 use crate::types::{
     Key, Mapping, ResultCapabilitiesList, TriggerConditionList, TriggerList, TriggerMode,
     TriggerType,
@@ -18,7 +20,6 @@ use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
 
-mod pixelmap;
 mod test;
 
 /// Key: (trigger_condition_guide, result_capability_guide)
