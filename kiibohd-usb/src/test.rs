@@ -51,11 +51,24 @@ fn test_keyboard_nkro_descriptor() {
         0x29, 0xE7, //   Usage Maximum (0xE7)
         0x95, 0xE8, //   Report Count (232)
         0x81, 0x02, //   Input
-        //               (Data,Array,Abs,No Wrap,Linear,Preferred State,No Null Position)
+        //               (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
         0xC0, // End Collection
     ];
     //libc_print::libc_println!("NKRO: {:02X?}", KeyboardNkroReport::desc());
     assert_eq!(KeyboardNkroReport::desc(), expected);
+}
+
+#[test]
+fn nkro_input_serializes_only_the_full_key_bitmap() {
+    let report = KeyboardNkroReport {
+        leds: 0xff,
+        keybitmap: core::array::from_fn(|index| index as u8),
+    };
+    let mut buffer = [0xff; 30];
+    assert_eq!(report.serialize(&mut buffer).unwrap(), 29);
+    assert_eq!(&buffer[..29], &report.keybitmap);
+    assert_eq!(buffer[29], 0xff);
+    assert!(report.serialize(&mut buffer[..28]).is_err());
 }
 
 #[test]
@@ -136,6 +149,7 @@ fn test_mouse_descriptor() {
 mod reports {
     use crate::{CtrlState, HidInterface, KeyState, LedState, MouseState};
     use heapless::spsc::Queue;
+    use std::{sync::Mutex, vec::Vec};
     use usb_device::{
         bus::{PollResult, UsbBus, UsbBusAllocator},
         device::{UsbDeviceBuilder, UsbVidPid},
@@ -147,6 +161,7 @@ mod reports {
     #[derive(Default)]
     struct Bus {
         next: usize,
+        packets: Mutex<Vec<Vec<u8>>>,
     }
 
     impl UsbBus for Bus {
@@ -168,6 +183,7 @@ mod reports {
         fn reset(&self) {}
         fn set_device_address(&self, _: u8) {}
         fn write(&self, _: EndpointAddress, bytes: &[u8]) -> usb_device::Result<usize> {
+            self.packets.lock().unwrap().push(bytes.to_vec());
             Ok(bytes.len())
         }
         fn read(&self, _: EndpointAddress, _: &mut [u8]) -> usb_device::Result<usize> {
@@ -203,7 +219,7 @@ mod reports {
             mouse_rx,
             ctrl_rx,
         );
-        let _device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0x308f, 0x0013)).build();
+        let device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0x308f, 0x0013)).build();
         for key in [0xe1, 4, 5, 6, 7, 8, 9, 10, 0xff, 4] {
             keys.enqueue(KeyState::Press(key)).unwrap();
         }
@@ -234,9 +250,24 @@ mod reports {
 
         hid.set_kbd_protocol_mode(HidProtocolMode::Boot, ProtocolModeConfig::ForceBoot);
         hid.push().unwrap();
+        {
+            let packets = device.bus().packets.lock().unwrap();
+            assert_eq!(packets[0], [2, 0, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(packets[1], [0xe9, 0, 0x82]);
+            assert_eq!(packets[2], [2, 206, 255, 63, 0, 1, 254]);
+        }
         assert!(!hid.update());
         let position = (hid.mouse_report.x, hid.mouse_report.y);
         assert_eq!(position, (0, 0));
+
+        keys.enqueue(KeyState::Press(11)).unwrap();
+        hid.update();
+        hid.set_kbd_protocol_mode(HidProtocolMode::Report, ProtocolModeConfig::ForceReport);
+        hid.push().unwrap();
+        assert_eq!(
+            device.bus().packets.lock().unwrap()[3],
+            hid.kbd_nkro_report.keybitmap
+        );
 
         keys.enqueue(KeyState::Release(0xe1)).unwrap();
         keys.enqueue(KeyState::Release(4)).unwrap();

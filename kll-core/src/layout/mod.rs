@@ -547,6 +547,28 @@ impl<
         }
     }
 
+    /// Finish a scan, including callbacks that generate synchronous layer events.
+    ///
+    /// Return true from the capability callback when it submits a new trigger
+    /// that needs to be finalized at the current scan time.
+    pub fn finish_scan<const LOOKUPS: usize, const EVENTS: usize>(
+        &mut self,
+        generate_off_state: &dyn Fn(usize) -> TriggerEventIterator<EVENTS>,
+        mut dispatch: impl FnMut(CapabilityRun, &mut Self) -> bool,
+    ) {
+        self.process_off_state_lookups::<LOOKUPS, EVENTS>(generate_off_state);
+        for _ in 0..MAX_LAYERS {
+            let mut pending = false;
+            for capability in self.finalize_triggers::<LOOKUPS>() {
+                pending |= dispatch(capability, self);
+            }
+            if !pending {
+                break;
+            }
+        }
+        self.increment_time();
+    }
+
     /// Finalize incoming triggers, update internal state and generate outgoing results
     pub fn finalize_triggers<const LSIZE: usize>(&mut self) -> heapless::Vec<CapabilityRun, LSIZE> {
         let mut results = heapless::Vec::<_, LSIZE>::new();
