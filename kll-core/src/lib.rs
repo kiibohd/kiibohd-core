@@ -1622,10 +1622,12 @@ impl TriggerCondition {
                     state: actual,
                     last_state,
                     ..
-                } if (*state == actual
-                    || (*state == trigger::Dro::Passthrough
-                        && matches!(actual, trigger::Dro::Done | trigger::Dro::Repeat)))
-                    && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
+                } if (match state {
+                    trigger::Dro::Passthrough => {
+                        matches!(actual, trigger::Dro::Done | trigger::Dro::Repeat)
+                    }
+                    _ => *state == actual,
+                }) && last_state >= loop_condition_lookup[*loop_condition_index as usize] =>
                 {
                     Vote::Positive
                 }

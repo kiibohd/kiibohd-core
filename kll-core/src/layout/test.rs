@@ -622,6 +622,10 @@ fn host_indicators_and_animations_use_distinct_state_and_timing_votes() {
         animation_condition.evaluate(animation(Dro::Off, 3), thresholds),
         Vote::Insufficient
     ));
+    assert!(matches!(
+        animation_condition.evaluate(animation(Dro::Passthrough, 3), thresholds),
+        Vote::Insufficient
+    ));
 }
 
 #[test]
