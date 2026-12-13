@@ -34,6 +34,28 @@ pub(super) fn resolve_indicator<'a>(layout: &Layout, name: &str) -> io::Result<T
     ))
 }
 
+pub(super) fn prepare_keyboard_sequences(layer: &mut KllState<'_>) {
+    for mapping in &mut layer.keymap {
+        let has_keyboard = mapping.2 .0.iter().flatten().any(|action| {
+            matches!(
+                action.result,
+                ResultType::Output(Key::Usb(_) | Key::Char(_))
+            )
+        });
+        if mapping.2 .0.len() <= 1 || !has_keyboard {
+            continue;
+        }
+        for trigger in mapping.0 .0.iter_mut().flatten() {
+            if matches!(trigger.trigger, TriggerType::Key(_)) {
+                trigger
+                    .state
+                    .get_or_insert_with(|| explicit(StateType::Press));
+            }
+        }
+        schedule_actions(mapping);
+    }
+}
+
 pub(super) fn prepare(
     layer: &mut KllState<'_>,
     layout: &Layout,

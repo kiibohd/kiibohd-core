@@ -1115,3 +1115,87 @@ S1(DepthIntentAtLeast:75) : U"F14";
         runtime.increment_time();
     }
 }
+
+#[test]
+fn repeated_keypad_sequence_runs_once_and_balances_each_tap() {
+    use kll_core::{
+        kll_hid::Keyboard, trigger::Phro, CapabilityEvent, CapabilityRun, TriggerEvent,
+    };
+
+    let source = r#"
+S1 : U"P0", U"P1", U"P3", U"P3";
+S2 : U"RShift";
+S3 : U"A"(P), U"A"(R);
+"#;
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    let lookup = kll_core::layout::LayerLookup::<8>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, 0);
+    let event = |index, state| TriggerEvent::Switch {
+        index,
+        state,
+        last_state: 0,
+    };
+    let key = |id, state| CapabilityRun::HidKeyboard { state, id };
+    runtime.process_trigger::<8>(event(2, Phro::Press)).unwrap();
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[key(Keyboard::RightShift, CapabilityEvent::Initial)]
+    );
+    runtime.increment_time();
+    runtime.process_trigger::<8>(event(1, Phro::Press)).unwrap();
+    let mut taps = Vec::new();
+    for scan in 0..10 {
+        if scan == 1 {
+            runtime
+                .process_trigger::<8>(event(1, Phro::Release))
+                .unwrap();
+        }
+        taps.extend(runtime.finalize_triggers::<8>());
+        runtime.increment_time();
+    }
+    let expected: Vec<_> = [
+        Keyboard::Keypad0,
+        Keyboard::Keypad1,
+        Keyboard::Keypad3,
+        Keyboard::Keypad3,
+    ]
+    .into_iter()
+    .flat_map(|id| {
+        [
+            key(id, CapabilityEvent::Initial),
+            key(id, CapabilityEvent::Last),
+        ]
+    })
+    .collect();
+    assert_eq!(taps, expected);
+    runtime.process_trigger::<8>(event(3, Phro::Press)).unwrap();
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[key(Keyboard::A, CapabilityEvent::Initial)]
+    );
+    runtime.increment_time();
+    runtime
+        .process_trigger::<8>(event(3, Phro::Release))
+        .unwrap();
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[key(Keyboard::A, CapabilityEvent::Last)]
+    );
+    runtime.increment_time();
+    assert!(runtime.finalize_triggers::<8>().is_empty());
+    runtime
+        .process_trigger::<8>(event(2, Phro::Release))
+        .unwrap();
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[key(Keyboard::RightShift, CapabilityEvent::Last)]
+    );
+}
