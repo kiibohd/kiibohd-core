@@ -124,6 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "trigger_result_mapping": data.trigger_result_map,
                 "layer_lookup": data.raw_layer_lookup,
                 "loop_condition_lookup": data.loop_condition_lookup,
+                "animation_names": data.animation_names,
             });
             serde_json::to_writer_pretty(fs::File::create(json_output)?, &document)?;
         }
@@ -155,9 +156,13 @@ fn compile_native<'a>(
     layouts: PathBuf,
 ) -> io::Result<kllcore::KllCoreData<'a>> {
     let mut base = groups.basemap();
-    let mut variables = groups.config().variables;
+    let config = groups.config();
+    let mut variables = config.variables;
     variables.extend(base.variables);
     base.variables = variables;
+    let mut animations = config.animations;
+    animations.extend(base.animations);
+    base.animations = animations;
     let default = groups.defaultmap();
     let partials = partial
         .iter()

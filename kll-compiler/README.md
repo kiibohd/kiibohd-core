@@ -59,6 +59,24 @@ are assumed to range from 0 to 100 unless `KLLAnalogFullScale` specifies
 a different full-travel value in the board's event units. Variables also
 work in state durations such as `S42(H:HoldDelay)`.
 
+## HID LED and animation triggers
+
+`I2(A)`, `I"CapsLock"(A)`, and `I["CapsLock"](A)` match the same host LED
+activation. Omitting the state selects activation. Use `(D)` for deactivation,
+or combine `(On)` or `(Off)` with another trigger to qualify it against the
+last LED state reported by the host. Maintained LED qualifiers have no duration.
+
+`A[Wave](D)` responds when the animation finishes. `A[Wave](R)` responds after
+a completed loop. Without a state, either notification matches. Emit animation
+events with the zero-based index in the generated `ANIMATION_NAMES` table (or
+`animation_names` in the JSON output). A firmware animation engine supplies
+these events. A time on an edge trigger compares with the event's `last_state`
+in scan ticks.
+
+Implicit HID key, consumer, and system outputs from these triggers send a
+press followed by a release. Explicit result states keep their declared
+behavior.
+
 ## License
 
 Licensed under either of

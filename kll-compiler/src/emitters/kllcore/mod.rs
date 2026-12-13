@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io::prelude::*;
 use std::path::Path;
 
+mod events;
 mod schedule;
 mod test;
 
@@ -39,6 +40,7 @@ pub struct KllCoreData<'a> {
     pub trigger_result_map: Vec<u16>,
     pub raw_layer_lookup: Vec<u8>,
     pub loop_condition_lookup: Vec<u32>,
+    pub animation_names: Vec<&'a str>,
 }
 
 impl<'a> KllCoreData<'a> {
@@ -49,6 +51,17 @@ impl<'a> KllCoreData<'a> {
 
     pub fn try_new(layers: &mut [KllState<'a>], layouts: &mut Layouts) -> std::io::Result<Self> {
         let mut tick_table = schedule::TickTable::new(layers.first())?;
+        let animation_names = events::resolve_animations(layers)?;
+        let has_named_led = layers.iter().any(|layer| {
+            layer
+                .triggers()
+                .any(|trigger| matches!(trigger.trigger, TriggerType::NamedIndicator(_)))
+        });
+        let led_layout = if has_named_led {
+            layouts.get_layout("base/base.json")
+        } else {
+            layouts_rs::Layout::default()
+        };
         // Trigger and Result deduplication hashmaps
         let mut trigger_hash = HashMap::new();
         let mut result_hash = HashMap::new();
@@ -69,7 +82,9 @@ impl<'a> KllCoreData<'a> {
             // Generate explicit state in layer
             layer.generate_state_scheduling();
             let mut lowered = layer.clone();
+            events::prepare(&mut lowered, &led_layout, &animation_names)?;
             tick_table.lower(&mut lowered)?;
+            events::validate(&lowered)?;
             let layer = &lowered;
 
             for (trigger_list, result_list) in layer.trigger_result_lists() {
@@ -119,6 +134,17 @@ impl<'a> KllCoreData<'a> {
                         "unresolved trigger {}",
                         trigger.trigger
                     );
+                    // An On/Off qualifier is sampled when another event
+                    // fires; the LED update itself must not dispatch the combo.
+                    if matches!(
+                        condition,
+                        kll_core::TriggerCondition::HidLed {
+                            state: kll_core::trigger::Aodo::On | kll_core::trigger::Aodo::Off,
+                            ..
+                        }
+                    ) {
+                        continue;
+                    }
                     let (index_type, index) = (u8::from(condition), condition.index());
                     layer_lookup_hash
                         .entry((layer_index as u8, index_type, index))
@@ -154,6 +180,7 @@ impl<'a> KllCoreData<'a> {
             trigger_result_map,
             raw_layer_lookup,
             loop_condition_lookup: tick_table.values,
+            animation_names,
         })
     }
 
@@ -211,6 +238,12 @@ pub const LAYER_LOOKUP: &[u8] = &[{}];
             file,
             "pub const LOOP_CONDITION_LOOKUP: &[u32] = &{:?};",
             self.loop_condition_lookup
+        )?;
+        writeln!(file, "/// Names in animation trigger event-index order.")?;
+        writeln!(
+            file,
+            "pub const ANIMATION_NAMES: &[&str] = &{:?};",
+            self.animation_names
         )?;
         Ok(())
     }
@@ -301,8 +334,16 @@ fn resolve_layers_inner<'a>(
     layout: Option<&layouts_rs::Layout>,
 ) -> Result<Vec<KllState<'a>>, LayerError> {
     let scancodes = base.scancode_map();
+    let resolve_led = |trigger: &mut crate::Trigger<'a>| -> Result<(), LayerError> {
+        if let (Some(layout), TriggerType::NamedIndicator(name)) = (layout, &trigger.trigger) {
+            trigger.trigger = events::resolve_indicator(layout, name)
+                .map_err(|error| LayerError::InvalidHidLed(error.to_string()))?;
+        }
+        Ok(())
+    };
     let resolve = |triggers: &mut TriggerList<'a>| -> Result<(), LayerError> {
         for trigger in triggers.0.iter_mut().flatten() {
+            resolve_led(trigger)?;
             if let TriggerType::Key(Key::Usb(name)) = trigger.trigger {
                 let code = if let Some(&code) = scancodes.get(name) {
                     code
@@ -334,6 +375,13 @@ fn resolve_layers_inner<'a>(
     let mut default_layer = base.clone();
     default_layer.merge(default);
     default_layer.keymap = base.keymap.clone();
+    for trigger in default_layer
+        .keymap
+        .iter_mut()
+        .flat_map(|mapping| mapping.0 .0.iter_mut().flatten())
+    {
+        resolve_led(trigger)?;
+    }
     overlay(&mut default_layer.keymap, &default.keymap, &resolve)?;
     for partial in partials {
         let mut partial_layer = partial.clone();
@@ -356,6 +404,7 @@ pub enum LayerError {
     UnknownUsbTrigger(String),
     AmbiguousUsbTrigger(String),
     UnsupportedBinding(TriggerMode),
+    InvalidHidLed(String),
 }
 
 fn overlay<'a>(

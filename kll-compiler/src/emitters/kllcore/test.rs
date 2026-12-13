@@ -752,3 +752,156 @@ fn delayed_result_combos_start_on_separate_scans_across_counter_wrap() {
         &[pressed(Keyboard::B)]
     );
 }
+
+#[test]
+fn compiles_and_runs_hid_led_edges_and_host_state_qualifiers() {
+    use kll_core::trigger::{Aodo, Phro};
+    use kll_core::{kll_hid::Keyboard, CapabilityEvent, CapabilityRun, TriggerEvent};
+
+    let source = r#"
+I"CapsLock" : U"A";
+I[2](D) : U"B"(P);
+S7 + I["NumLock"](On) : U"C";
+S7 + I1(Off) : U"D";
+"#;
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    let lookup = kll_core::layout::LayerLookup::<16>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<16, 16, 2, 2, 16, 16, 16>::new(lookup, 0);
+    let led = |index, state| TriggerEvent::HidLed {
+        index,
+        state,
+        last_state: 0,
+    };
+    let key = TriggerEvent::Switch {
+        index: 7,
+        state: Phro::Press,
+        last_state: 0,
+    };
+    let pressed = |id| CapabilityRun::HidKeyboard {
+        id,
+        state: CapabilityEvent::Initial,
+    };
+    let released = |id| CapabilityRun::HidKeyboard {
+        id,
+        state: CapabilityEvent::Last,
+    };
+
+    for (event, expected) in [
+        (led(3, Aodo::Activate), None),
+        (led(2, Aodo::Activate), Some(Keyboard::A)),
+        (led(2, Aodo::Deactivate), Some(Keyboard::B)),
+        (key, Some(Keyboard::D)),
+        (led(1, Aodo::Activate), None),
+        (key, Some(Keyboard::C)),
+        (led(1, Aodo::Deactivate), None),
+        (key, Some(Keyboard::D)),
+    ] {
+        runtime.process_trigger::<16>(event).unwrap();
+        let actions = runtime.finalize_triggers::<16>();
+        assert_eq!(actions.as_slice(), expected.map(pressed).as_slice());
+        runtime.increment_time();
+        // Only the explicitly scheduled B press omits the automatic release.
+        let release = expected.filter(|id| *id != Keyboard::B).map(released);
+        assert_eq!(
+            runtime.finalize_triggers::<16>().as_slice(),
+            release.as_slice()
+        );
+        runtime.increment_time();
+    }
+}
+
+#[test]
+fn compiles_and_runs_named_animation_notifications_with_stable_indices() {
+    use kll_core::trigger::Dro;
+    use kll_core::{kll_hid::Keyboard, CapabilityEvent, CapabilityRun, TriggerEvent};
+
+    let source = r#"
+A[Wave] <= start;
+A[First] <= loop;
+A[Wave](D) : U"A"(P);
+A"Wave"(R:2) : U"B"(P);
+A[First] : U"C"(P);
+"#;
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    assert_eq!(data.animation_names, ["First", "Wave"]);
+    let lookup = kll_core::layout::LayerLookup::<16>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<16, 16, 2, 2, 16, 2, 16>::new(lookup, 0);
+    for (index, state, last_state, expected) in [
+        (1, Dro::Off, 4, None),
+        (1, Dro::Repeat, 1, None),
+        (1, Dro::Repeat, 2, Some(Keyboard::B)),
+        (1, Dro::Done, 0, Some(Keyboard::A)),
+        (0, Dro::Off, 0, None),
+        (0, Dro::Done, 0, Some(Keyboard::C)),
+        (0, Dro::Repeat, 0, Some(Keyboard::C)),
+        (2, Dro::Done, 0, None),
+    ] {
+        runtime
+            .process_trigger::<16>(TriggerEvent::Animation {
+                index,
+                state,
+                last_state,
+            })
+            .unwrap();
+        assert_eq!(
+            runtime.finalize_triggers::<16>().as_slice(),
+            expected
+                .map(|id| CapabilityRun::HidKeyboard {
+                    state: CapabilityEvent::Initial,
+                    id
+                })
+                .as_slice()
+        );
+        runtime.increment_time();
+    }
+}
+
+#[test]
+fn rejects_invalid_hid_led_and_animation_triggers() {
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    for (source, expected) in [
+        ("I\"Unknown\" : U\"A\";\n", "unknown HID LED"),
+        ("I256 : U\"A\";\n", "8-bit usage ID"),
+        ("I2(Off) : U\"A\";\n", "require another trigger"),
+        ("S1 + I2(On:3) : U\"A\";\n", "do not accept a duration"),
+        ("I2(R) : U\"A\";\n", "HID LED states"),
+        ("A[Missing](D) : U\"A\";\n", "unknown animation"),
+        (
+            "A[Wave] <= start;\nA[Wave](A) : U\"A\";\n",
+            "animation states",
+        ),
+    ] {
+        let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+        let error = KllCoreData::try_new(&mut layers, &mut layouts).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn native_overlay_replaces_named_indicator_with_its_numeric_usage() {
+    let base = KllFile::from_str("I\"CapsLock\" : U\"A\";\n")
+        .unwrap()
+        .into_struct();
+    let overlay = KllFile::from_str("I2 : U\"B\";\n").unwrap().into_struct();
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let layout = layouts.get_layout("base/base.json");
+    let layers = super::resolve_layers_with_layout(&base, &overlay, &[], &layout).unwrap();
+    assert_eq!(layers[0].keymap.len(), 1);
+    assert_eq!(layers[0].keymap[0].2, overlay.keymap[0].2);
+}

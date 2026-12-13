@@ -37,7 +37,15 @@ impl<'a> Mapping<'a> {
         let [triggers] = self.0 .0.as_slice() else {
             return None;
         };
-        if triggers.iter().any(|trigger| trigger.state.is_some()) {
+        if triggers.iter().any(|trigger| {
+            trigger.state.is_some()
+                || matches!(
+                    trigger.trigger,
+                    TriggerType::Indicator(_)
+                        | TriggerType::NamedIndicator(_)
+                        | TriggerType::Animation(_)
+                )
+        }) {
             return None;
         }
 
@@ -235,6 +243,16 @@ fn encode_trigger(condition: kll_core::TriggerCondition) -> [u8; 6] {
     let (state, index, tail) = match condition {
         None => (0, 0, 0),
         Switch {
+            state,
+            index,
+            loop_condition_index,
+        } => (state as u8, index, loop_condition_index),
+        HidLed {
+            state,
+            loop_condition_index,
+            index,
+        } => (state as u8, loop_condition_index, u16::from(index)),
+        Animation {
             state,
             index,
             loop_condition_index,
@@ -575,8 +593,11 @@ pub enum TriggerType<'a> {
     Key(Key<'a>),
     Layer((LayerMode, Indices)),
     Indicator(Indices),
+    NamedIndicator(&'a str),
     Generic((usize, usize, Option<usize>)),
     Animation(&'a str),
+    #[doc(hidden)]
+    AnimationIndex(u16),
 }
 
 impl<'a> fmt::Display for TriggerType<'a> {
@@ -598,6 +619,8 @@ impl<'a> fmt::Display for TriggerType<'a> {
                     write!(f, "T[{}, {}]", bank, index)
                 }
             }
+            Self::NamedIndicator(name) => write!(f, "I\"{name}\""),
+            Self::AnimationIndex(index) => write!(f, "A[{index}]"),
             Self::Animation(name) => write!(f, "A[{}]", name),
         }
     }
@@ -689,16 +712,11 @@ impl<'a> Trigger<'a> {
                     layer: single_layer(indices),
                 }
             }
-            TriggerType::Indicator(_indices) => {
-                panic!("Missing indicator");
-                /*
-                kll_core::TriggerCondition::HidLed {
-                    state: kll_core::trigger::Aodo::Activate, // TODO compute
-                    loop_condition_index,                  // TODO
-                    index: 0,                                 // TODO
-                }
-                */
-            }
+            TriggerType::Indicator(indices) => kll_core::TriggerCondition::HidLed {
+                state: state.kind.hid_led().expect("validated HID LED state"),
+                loop_condition_index,
+                index: indices[0].start as u8,
+            },
             TriggerType::Generic((21, index, Some(position))) => {
                 kll_core::TriggerCondition::Rotation {
                     index: u8::try_from(*index).expect("rotation index exceeds 255"),
@@ -711,15 +729,13 @@ impl<'a> Trigger<'a> {
                 // TODO
                 //kll_core::TriggerCondition::None
             }
-            TriggerType::Animation(_name) => {
-                panic!("Missing Animation");
-                /*
-                kll_core::TriggerCondition::Animation {
-                    state: kll_core::trigger::Dro::Done, // TODO compute
-                    index: 0,                            // TODO
-                    loop_condition_index,             // TODO
-                }
-                */
+            TriggerType::AnimationIndex(index) => kll_core::TriggerCondition::Animation {
+                state: state.kind.animation().expect("validated animation state"),
+                index: *index,
+                loop_condition_index,
+            },
+            TriggerType::NamedIndicator(_) | TriggerType::Animation(_) => {
+                unreachable!("resolve named event triggers before emission")
             }
         }
     }
@@ -867,9 +883,32 @@ pub enum StateType {
     On,         // (On)
     Deactivate, // (D)
     Off,        // (Off)
+    #[doc(hidden)]
+    AnimationDoneOrRepeat,
 }
 
 impl StateType {
+    pub(crate) fn hid_led(&self) -> Option<kll_core::trigger::Aodo> {
+        use kll_core::trigger::Aodo;
+        Some(match self {
+            Self::Activate => Aodo::Activate,
+            Self::On => Aodo::On,
+            Self::Deactivate => Aodo::Deactivate,
+            Self::Off => Aodo::Off,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn animation(&self) -> Option<kll_core::trigger::Dro> {
+        use kll_core::trigger::Dro;
+        Some(match self {
+            Self::Deactivate => Dro::Done,
+            Self::Release => Dro::Repeat,
+            Self::AnimationDoneOrRepeat => Dro::Passthrough,
+            _ => return None,
+        })
+    }
+
     /// Converts StateType into a kll_core phro state
     pub fn phro(&self) -> kll_core::trigger::Phro {
         match self {
@@ -948,6 +987,7 @@ impl fmt::Display for StateType {
             Self::On => write!(f, "On"),
             Self::Deactivate => write!(f, "D"),
             Self::Off => write!(f, "Off"),
+            Self::AnimationDoneOrRepeat => write!(f, "D,R"),
         }
     }
 }
