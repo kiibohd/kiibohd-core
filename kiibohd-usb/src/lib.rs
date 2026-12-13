@@ -7,6 +7,9 @@
 
 #![no_std]
 
+#[cfg(test)]
+extern crate std;
+
 mod descriptor;
 mod test;
 

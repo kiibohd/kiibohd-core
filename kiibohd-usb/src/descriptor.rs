@@ -37,23 +37,43 @@ use usbd_hid::descriptor::generator_prelude::*;
 ///    (all other OSs, including OSX work fine...)
 ///    (you can use them *iff* you only have 1 per collection)
 ///  - Mac OSX and Windows 8.1 are extremely picky about padding
-#[gen_hid_descriptor(
-    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
-        // LED Report
-        (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
-            #[packed_bits 8] #[item_settings data,variable,absolute] leds=output;
-        };
-
-        // 1-231 (29 bytes/232 bits)
-        (usage_page = KEYBOARD, usage_min = 0x01, usage_max = 0xE7) = {
-            #[packed_bits 232] #[item_settings data,variable,absolute] keybitmap=input;
-        };
-    }
-)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct KeyboardNkroReport {
     pub leds: u8,
     pub keybitmap: [u8; 29],
+}
+
+// The published descriptor generator cannot serialize packed byte arrays.
+// Declare the descriptor and the 29-byte input report explicitly.
+impl SerializedDescriptor for KeyboardNkroReport {
+    fn desc() -> &'static [u8] {
+        &[
+            0x05, 0x01, // Generic Desktop
+            0x09, 0x06, // Keyboard
+            0xa1, 0x01, // Application collection
+            0x05, 0x08, // LED usage page
+            0x19, 0x01, 0x29, 0x05, // Num Lock through Kana
+            0x15, 0x00, 0x25, 0x01, // Logical range 0 to 1
+            0x75, 0x01, 0x95, 0x08, // Eight one-bit fields
+            0x91, 0x02, // LED output
+            0x05, 0x07, // Keyboard usage page
+            0x19, 0x01, 0x29, 0xe7, // Key usages 1 through 231
+            0x95, 0xe8, // 232 one-bit fields
+            0x81, 0x02, // Key bitmap input
+            0xc0, // End collection
+        ]
+    }
+}
+
+impl AsInputReport for KeyboardNkroReport {
+    fn serialize(&self, buffer: &mut [u8]) -> Result<usize, usbd_hid::descriptor::BufferOverflow> {
+        let len = self.keybitmap.len();
+        let output = buffer
+            .get_mut(..len)
+            .ok_or(usbd_hid::descriptor::BufferOverflow)?;
+        output.copy_from_slice(&self.keybitmap);
+        Ok(len)
+    }
 }
 
 /// System Control and Consumer Control
@@ -71,7 +91,7 @@ pub struct KeyboardNkroReport {
         // Not bothering with NKRO for this table. If there's a need, I can implement it. -HaaTa
         // Using a 1KRO scheme
         (usage_page = CONSUMER, usage_min = 0x00, usage_max = 0x29D) = {
-            #[item_settings data,array,absolute,not_null] consumer_ctrl=input;
+            #[item_settings(data,array,absolute,not_null)] consumer_ctrl=input;
         };
 
         // System Control Collection (8 bits)
@@ -83,7 +103,7 @@ pub struct KeyboardNkroReport {
         //  Logical Minimum must start from 1 (not 0!) to resolve MS Windows issues
         //  Usage Minimum must start from 129 (0x81) to fix macOS scrollbar issues
         (usage_page = GENERIC_DESKTOP, usage_min = 0x81, usage_max = 0xB7, logical_min = 1) = {
-            #[item_settings data,array,absolute,not_null] system_ctrl=input;
+            #[item_settings(data,array,absolute,not_null)] system_ctrl=input;
         };
     }
 )]
@@ -100,21 +120,21 @@ pub struct SysCtrlConsumerCtrlReport {
     (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = MOUSE) = {
         (collection = PHYSICAL, usage = POINTER) = {
             (usage_page = BUTTON, usage_min = BUTTON_1, usage_max = BUTTON_8) = {
-                #[packed_bits 8] #[item_settings data,variable,absolute] buttons=input;
+                #[packed_bits = 8] #[item_settings(data,variable,absolute)] buttons=input;
             };
             (usage_page = GENERIC_DESKTOP,) = {
                 (usage = X,) = {
-                    #[item_settings data,variable,relative] x=input;
+                    #[item_settings(data,variable,relative)] x=input;
                 };
                 (usage = Y,) = {
-                    #[item_settings data,variable,relative] y=input;
+                    #[item_settings(data,variable,relative)] y=input;
                 };
                 (usage = WHEEL,) = {
-                    #[item_settings data,variable,relative] vert_wheel=input;
+                    #[item_settings(data,variable,relative)] vert_wheel=input;
                 };
             };
             (usage_page = CONSUMER, usage = AC_PAN,) = {
-                #[item_settings data,variable,relative] horz_wheel=input;
+                #[item_settings(data,variable,relative)] horz_wheel=input;
             };
         };
     }
