@@ -585,3 +585,53 @@ fn test_mode_diagnoses_adc_faults_and_preserves_sensor_configuration() {
     assert_eq!(empty.len(), 0);
     assert!(matches!(empty.mode(), Err(SensorError::NoSensors)));
 }
+
+#[cfg(feature = "kll-core")]
+#[test]
+fn hall_samples_preserve_previous_travel_for_kll_edges() {
+    use kll_core::{trigger::Depth, TriggerCondition, TriggerEvent, Vote};
+
+    let entry = &lookup::SILO_ATSAM4S_LC605_GAIN_4X;
+    let mut sensor = SenseData::new(SensorMode::Normal(entry), ACTIVATION, DEACTIVATION);
+    for _ in 0..=MIN_IDLE_LIMIT + 3 {
+        sensor.add::<IDLE_LIMIT>(entry.sensor_zero);
+    }
+    assert!(sensor.analysis().is_some());
+
+    let press = TriggerCondition::AnalogDistance {
+        reserved: Depth::Press as u8,
+        index: 1,
+        val: 1200,
+    };
+    let release = TriggerCondition::AnalogDistance {
+        reserved: Depth::Release as u8,
+        index: 1,
+        val: 1200,
+    };
+    let mut presses = 0;
+    let mut releases = 0;
+    let deep = entry.max_idle_value + 75;
+    for sample in [
+        entry.sensor_zero,
+        deep,
+        deep,
+        deep,
+        deep,
+        entry.sensor_zero,
+        entry.sensor_zero,
+        entry.sensor_zero,
+        entry.sensor_zero,
+    ] {
+        let Some(sampled) = sensor.add::<IDLE_LIMIT>(sample) else {
+            continue;
+        };
+        for event in sampled.trigger_events::<5>(1, false) {
+            if let TriggerEvent::AnalogDistanceMotion { previous, val, .. } = event {
+                assert_ne!(previous, val);
+                presses += usize::from(matches!(press.evaluate(event, &[0]), Vote::Positive));
+                releases += usize::from(matches!(release.evaluate(event, &[0]), Vote::Positive));
+            }
+        }
+    }
+    assert_eq!((presses, releases), (1, 1));
+}

@@ -243,6 +243,18 @@ pub const LAYER_LOOKUP: &[u8] = &[{}];
             "pub const LOOP_CONDITION_LOOKUP: &[u32] = &{:?};",
             self.loop_condition_lookup
         )?;
+        let mut analog_keys: Vec<_> = self
+            .layer_lookup_hash
+            .keys()
+            .filter_map(|&(_, kind, index)| (kind == 3).then_some(index))
+            .collect();
+        analog_keys.sort_unstable();
+        analog_keys.dedup();
+        writeln!(file, "/// Scancodes with analog distance bindings.")?;
+        writeln!(
+            file,
+            "pub const ANALOG_DISTANCE_KEYS: &[u16] = &{analog_keys:?};"
+        )?;
         writeln!(file, "/// Names in animation trigger event-index order.")?;
         writeln!(
             file,

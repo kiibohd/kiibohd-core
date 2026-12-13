@@ -905,3 +905,152 @@ fn native_overlay_replaces_named_indicator_with_its_numeric_usage() {
     assert_eq!(layers[0].keymap.len(), 1);
     assert_eq!(layers[0].keymap[0].2, overlay.keymap[0].2);
 }
+
+#[test]
+fn depth_edges_run_independent_balanced_actions() {
+    use kll_core::{kll_hid::Keyboard, CapabilityEvent, CapabilityRun, TriggerEvent};
+    let source = r#"
+KLLAnalogFullScale = 4000;
+Shallow = 30;
+S1(DepthPress:Shallow) : U"A";
+S1(DepthPress:75) : U"B";
+S1(DepthRelease:75) : U"C";
+"#;
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    let lookup = kll_core::layout::LayerLookup::<8>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, 0);
+    let mut step = |event| {
+        if let Some(event) = event {
+            runtime.process_trigger::<8>(event).unwrap();
+        }
+        let actions = runtime.finalize_triggers::<8>();
+        runtime.increment_time();
+        actions
+    };
+    let motion = |previous, val| {
+        Some(TriggerEvent::AnalogDistanceMotion {
+            index: 1,
+            previous,
+            val,
+        })
+    };
+    for (previous, val, expected) in [
+        (0, 1199, None),
+        (1199, 1200, Some(Keyboard::A)),
+        (1200, 1800, None),
+        (1800, 3000, Some(Keyboard::B)),
+        (3000, 3600, None),
+        (3600, 3000, None),
+        (3000, 2999, Some(Keyboard::C)),
+        (2999, 0, None),
+    ] {
+        let result = step(motion(previous, val));
+        if let Some(id) = expected {
+            assert_eq!(
+                result.as_slice(),
+                &[CapabilityRun::HidKeyboard {
+                    state: CapabilityEvent::Initial,
+                    id
+                }]
+            );
+            assert_eq!(
+                step(None).as_slice(),
+                &[CapabilityRun::HidKeyboard {
+                    state: CapabilityEvent::Last,
+                    id
+                }]
+            );
+        } else {
+            assert!(result.is_empty(), "{result:?}");
+        }
+    }
+    assert!(step(Some(TriggerEvent::AnalogDistance {
+        index: 1,
+        val: 4000
+    }))
+    .is_empty());
+}
+
+#[test]
+fn rejects_invalid_depth_edges() {
+    for source in [
+        "S1(DepthPress:0) : U\"A\";\n",
+        "S1(DepthPress:101) : U\"A\";\n",
+        "S1(DepthRelease:10ms) : U\"A\";\n",
+        "S1(DepthRelease) : U\"A\";\n",
+        "S1(P) : U\"A\"(DepthPress:30);\n",
+    ] {
+        let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+        let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+        assert!(
+            KllCoreData::try_new(&mut layers, &mut layouts).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn explicit_combo_checks_unpressed_key_from_scan_snapshot() {
+    use kll_core::{
+        kll_hid::Keyboard, layout::TriggerEventIterator, trigger::Phro, CapabilityEvent,
+        CapabilityRun, TriggerEvent,
+    };
+    let source = "S1(P) + S2(O) : U\"A\"(P), U\"A\"(R);\n";
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    for (qualifier, fires) in [(Phro::Off, true), (Phro::Hold, false)] {
+        let lookup = kll_core::layout::LayerLookup::<8>::new(
+            &data.raw_layer_lookup,
+            &data.trigger_guides,
+            &data.result_guides,
+            &data.trigger_result_map,
+            &data.loop_condition_lookup,
+        );
+        let mut runtime = kll_core::layout::LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, 0);
+        runtime
+            .process_trigger::<8>(TriggerEvent::Switch {
+                index: 1,
+                state: Phro::Press,
+                last_state: 0,
+            })
+            .unwrap();
+        let mut actions = Vec::new();
+        runtime.finish_scan::<8, 1>(
+            &|index| {
+                assert_eq!(index, 2);
+                TriggerEventIterator::new(
+                    core::iter::once(TriggerEvent::Switch {
+                        index: 2,
+                        state: qualifier,
+                        last_state: 4,
+                    })
+                    .collect(),
+                )
+            },
+            |action, _| {
+                actions.push(action);
+                false
+            },
+        );
+        assert_eq!(
+            actions,
+            if fires {
+                vec![CapabilityRun::HidKeyboard {
+                    state: CapabilityEvent::Initial,
+                    id: Keyboard::A,
+                }]
+            } else {
+                vec![]
+            }
+        );
+    }
+}

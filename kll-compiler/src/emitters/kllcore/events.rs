@@ -42,6 +42,11 @@ pub(super) fn prepare(
     for mapping in &mut layer.keymap {
         let mut has_event = false;
         for trigger in mapping.0 .0.iter_mut().flatten() {
+            has_event |= trigger
+                .state
+                .iter()
+                .flat_map(|states| &states.states)
+                .any(|state| matches!(state.kind, StateType::DepthPress | StateType::DepthRelease));
             let kind = match &trigger.trigger {
                 TriggerType::NamedIndicator(name) => {
                     trigger.trigger = resolve_indicator(layout, name)?;
@@ -136,8 +141,8 @@ fn schedule_actions(mapping: &mut Mapping<'_>) {
             if action.state.is_some() {
                 continue;
             }
-            // Host LED and animation events may never have a corresponding
-            // release event. Balance implicit HID output in the next scan.
+            // Balance implicit HID output in the next scan for independent
+            // host, animation and depth events.
             if matches!(
                 action.result,
                 ResultType::Output(Key::Usb(_) | Key::Char(_) | Key::Consumer(_) | Key::System(_))

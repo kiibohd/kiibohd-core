@@ -718,9 +718,20 @@ mod converters {
                         if self.analysis.velocity != 0 || ignore_off {
                             events
                                 .extend_from_slice(&[
-                                    kll_core::TriggerEvent::AnalogDistance {
-                                        index: index as u16,
-                                        val: self.analysis.distance,
+                                    if ignore_off {
+                                        kll_core::TriggerEvent::AnalogDistance {
+                                            index: index as u16,
+                                            val: self.analysis.distance,
+                                        }
+                                    } else {
+                                        kll_core::TriggerEvent::AnalogDistanceMotion {
+                                            index: index as u16,
+                                            previous: self
+                                                .analysis
+                                                .distance
+                                                .saturating_sub(self.analysis.velocity),
+                                            val: self.analysis.distance,
+                                        }
                                     },
                                     kll_core::TriggerEvent::AnalogVelocity {
                                         index: index as u16,

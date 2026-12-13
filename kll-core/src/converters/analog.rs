@@ -21,6 +21,7 @@ use crate::{CapabilityEvent, CapabilityRun, TriggerEvent};
 pub(super) fn convert(event: TriggerEvent) -> CapabilityRun {
     match event {
         TriggerEvent::AnalogDistance { .. }
+        | TriggerEvent::AnalogDistanceMotion { .. }
         | TriggerEvent::AnalogVelocity { .. }
         | TriggerEvent::AnalogAcceleration { .. }
         | TriggerEvent::AnalogJerk { .. } => CapabilityRun::Analog {

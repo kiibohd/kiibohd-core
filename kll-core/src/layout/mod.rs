@@ -324,9 +324,14 @@ impl<
         event: TriggerEvent,
     ) -> Option<(u8, heapless::Vec<(u16, u16), LSIZE>)> {
         let cache_lookup = (u8::from(event), event.index());
-        // Animation notifications are independent events, including repeats
-        // that can continue indefinitely without a matching done event.
-        if matches!(event, TriggerEvent::Animation { .. }) {
+        // Animation notifications and travel samples are independent of the
+        // switch press/release cache.
+        if matches!(
+            event,
+            TriggerEvent::Animation { .. }
+                | TriggerEvent::AnalogDistance { .. }
+                | TriggerEvent::AnalogDistanceMotion { .. }
+        ) {
             return self.layer_lookup_search::<LSIZE>(cache_lookup.0, cache_lookup.1, false);
         }
         let cache_hit = self.layer_stack_cache.get(&cache_lookup);
@@ -473,10 +478,9 @@ impl<
                                 trace!("eval({:?}): OffState", cond);
                                 // Attempt to push a reverse lookup query
                                 // The results of the query will be another set of TriggerEvents
-                                if self
-                                    .off_state_lookups
-                                    .push((guide, u8::from(cond), cond.index()))
-                                    .is_err()
+                                let lookup = (guide, u8::from(cond), cond.index());
+                                if !self.off_state_lookups.contains(&lookup)
+                                    && self.off_state_lookups.push(lookup).is_err()
                                 {
                                     return Err(ProcessError::FailedOffStatePush);
                                 }
@@ -559,8 +563,12 @@ impl<
                 lookup.1 == 1,
                 "Currently only keyboard TriggerConditions are supported"
             );
-            for gen_event in generate_event(lookup.2.into()) {
-                events.push(gen_event).unwrap();
+            if let Some(off) = generate_event(lookup.2.into()).find(|event| {
+                matches!(event, TriggerEvent::Switch { index, state: trigger::Phro::Off, .. } if *index == lookup.2)
+            }) {
+                if !events.contains(&off) {
+                    events.push(off).unwrap();
+                }
             }
         }
 

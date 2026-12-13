@@ -1124,6 +1124,15 @@ pub mod trigger {
         }
     }
 
+    /// How an analog distance threshold is evaluated.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    #[repr(u8)]
+    pub enum Depth {
+        Level = 0,
+        Press = 1,
+        Release = 2,
+    }
+
     /// AODO - Activate/On/Deactivate/Off
     /// Generally used for maintained switches
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -1321,6 +1330,12 @@ pub enum TriggerEvent {
         /// Scanning loops since the last state change (can be 0 if the state just changed)
         last_state: u32,
     } = 13,
+    /// Two consecutive calibrated travel samples from a Hall sensor.
+    AnalogDistanceMotion {
+        index: u16,
+        previous: i16,
+        val: i16,
+    } = 14,
 }
 
 impl TriggerEvent {
@@ -1353,7 +1368,8 @@ impl TriggerEvent {
             TriggerEvent::None => 0,
             TriggerEvent::Switch { index, .. } => *index,
             TriggerEvent::HidLed { index, .. } => (*index).into(),
-            TriggerEvent::AnalogDistance { index, .. } => *index,
+            TriggerEvent::AnalogDistance { index, .. }
+            | TriggerEvent::AnalogDistanceMotion { index, .. } => *index,
             TriggerEvent::AnalogVelocity { index, .. } => *index,
             TriggerEvent::AnalogAcceleration { index, .. } => *index,
             TriggerEvent::AnalogJerk { index, .. } => *index,
@@ -1407,7 +1423,7 @@ pub enum TriggerCondition {
     } = 2,
     /// 6 bytes
     AnalogDistance {
-        /// Needed focontiguous packing
+        /// Encoded `trigger::Depth` mode. Zero preserves the existing level test.
         reserved: u8,
         /// Switch identification index
         index: u16,
@@ -1586,7 +1602,17 @@ impl TriggerCondition {
 
         // Make sure the indices match
         if self.index() != event.index() {
-            return Vote::Insufficient;
+            return if matches!(
+                self,
+                TriggerCondition::Switch {
+                    state: trigger::Phro::Off,
+                    ..
+                }
+            ) {
+                Vote::OffState
+            } else {
+                Vote::Insufficient
+            };
         }
 
         // We only need to compare like events as they must match
@@ -1648,12 +1674,30 @@ impl TriggerCondition {
                 }
                 _ => Vote::Insufficient,
             },
-            TriggerCondition::AnalogDistance { val, .. } => match event {
-                TriggerEvent::AnalogDistance { val: distance, .. } if distance >= *val => {
+            TriggerCondition::AnalogDistance { val, reserved, .. } => {
+                use trigger::Depth;
+                let matched = match event {
+                    TriggerEvent::AnalogDistance { val: distance, .. } => {
+                        *reserved == Depth::Level as u8 && distance >= *val
+                    }
+                    TriggerEvent::AnalogDistanceMotion {
+                        previous,
+                        val: distance,
+                        ..
+                    } => match *reserved {
+                        mode if mode == Depth::Level as u8 => distance >= *val,
+                        mode if mode == Depth::Press as u8 => previous < *val && distance >= *val,
+                        mode if mode == Depth::Release as u8 => previous >= *val && distance < *val,
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if matched {
                     Vote::Positive
+                } else {
+                    Vote::Insufficient
                 }
-                _ => Vote::Insufficient,
-            },
+            }
             TriggerCondition::Layer {
                 state,
                 loop_condition_index,
