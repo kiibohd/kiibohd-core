@@ -1581,6 +1581,12 @@ impl TriggerCondition {
                     Vote::Insufficient
                 }
             }
+            TriggerCondition::AnalogDistance { val, .. } => match event {
+                TriggerEvent::AnalogDistance { val: distance, .. } if distance >= *val => {
+                    Vote::Positive
+                }
+                _ => Vote::Insufficient,
+            },
             TriggerCondition::Layer {
                 state,
                 loop_condition_index,

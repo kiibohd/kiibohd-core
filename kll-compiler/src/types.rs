@@ -140,9 +140,7 @@ impl<'a> TriggerList<'a> {
             buf.push(combo.len() as u8);
             // Push each combo element
             for elem in combo {
-                unsafe {
-                    buf.extend_from_slice(elem.kll_core_condition().bytes());
-                }
+                buf.extend_from_slice(&encode_trigger(elem.kll_core_condition()));
             }
         }
         // Push final 0-length combo to indicate sequence has finished
@@ -207,9 +205,7 @@ impl<'a> ResultList<'a> {
             buf.push(combo.len() as u8);
             // Push each combo element
             for elem in combo {
-                unsafe {
-                    buf.extend_from_slice(elem.kll_core_condition(layouts).bytes());
-                }
+                buf.extend_from_slice(&encode_capability(elem.kll_core_condition(layouts)));
             }
         }
         // Push final 0-length combo to indicate sequence has finished
@@ -231,6 +227,123 @@ impl<'a> ResultList<'a> {
         }
         ResultCapabilitiesList(sequence_buf)
     }
+}
+
+// Match the runtime guide layout, with little-endian fields and zeroed padding.
+fn encode_trigger(condition: kll_core::TriggerCondition) -> [u8; 6] {
+    use kll_core::TriggerCondition::*;
+    let (state, index, tail) = match condition {
+        None => (0, 0, 0),
+        Switch {
+            state,
+            index,
+            loop_condition_index,
+        } => (state as u8, index, loop_condition_index),
+        AnalogDistance {
+            reserved,
+            index,
+            val,
+        } => (reserved, index, val as u16),
+        Layer {
+            state,
+            loop_condition_index,
+            layer,
+        } => (state as u8, loop_condition_index, u16::from(layer)),
+        Rotation {
+            index,
+            loop_condition_index,
+            position,
+        } => (index, loop_condition_index, u16::from(position as u8)),
+        _ => unreachable!("unsupported compiler trigger: {condition:?}"),
+    };
+    let [index_lo, index_hi] = index.to_le_bytes();
+    let [tail_lo, tail_hi] = tail.to_le_bytes();
+    [
+        u8::from(condition),
+        state,
+        index_lo,
+        index_hi,
+        tail_lo,
+        tail_hi,
+    ]
+}
+
+fn encode_capability(capability: kll_core::Capability) -> [u8; 8] {
+    use kll_core::Capability::*;
+    let (state, delay, data) = match capability {
+        NoOp {
+            state,
+            loop_condition_index,
+        }
+        | McuFlashMode {
+            state,
+            loop_condition_index,
+        } => (state, loop_condition_index, [0; 2]),
+        HidKeyboard {
+            state,
+            loop_condition_index,
+            id,
+        } => (state, loop_condition_index, [id as u8, 0]),
+        HidKeyboardState {
+            state,
+            loop_condition_index,
+            id,
+            key_state,
+        } => (state, loop_condition_index, [id as u8, key_state as u8]),
+        HidConsumerControl {
+            state,
+            loop_condition_index,
+            id,
+        } => (state, loop_condition_index, (id as u16).to_le_bytes()),
+        HidSystemControl {
+            state,
+            loop_condition_index,
+            id,
+        } => (state, loop_condition_index, [id as u8, 0]),
+        HidProtocol {
+            state,
+            loop_condition_index,
+            mode,
+        } => (state, loop_condition_index, [mode as u8, 0]),
+        LayerState {
+            state,
+            loop_condition_index,
+            layer,
+            layer_state,
+        } => (state, loop_condition_index, [layer, layer_state as u8]),
+        Rotate {
+            state,
+            loop_condition_index,
+            index,
+            increment,
+        } => (state, loop_condition_index, [index, increment as u8]),
+        StorageControl {
+            state,
+            loop_condition_index,
+            operation,
+        } => (state, loop_condition_index, [operation as u8, 0]),
+        PixelGammaControl {
+            state,
+            loop_condition_index,
+            mode,
+        } => (state, loop_condition_index, [mode as u8, 0]),
+        PixelAnimationControl {
+            state,
+            loop_condition_index,
+            mode,
+        } => (state, loop_condition_index, [mode as u8, 0]),
+        PixelLedControl {
+            state,
+            loop_condition_index,
+            mode,
+            amount,
+        } => (state, loop_condition_index, [mode as u8, amount]),
+        _ => unreachable!("unsupported compiler capability: {capability:?}"),
+    };
+    // SAFETY: Capability is repr(u8), so the first byte holds its initialized tag.
+    let tag = unsafe { (&raw const capability).cast::<u8>().read() };
+    let [delay_lo, delay_hi] = delay.to_le_bytes();
+    [tag, state as u8, delay_lo, delay_hi, data[0], data[1], 0, 0]
 }
 
 impl<'a> fmt::Display for ResultList<'a> {
@@ -536,14 +649,23 @@ impl<'a> Trigger<'a> {
         assert!(self.state.is_some(), "state *must* be defined, use generate_state_scheduling() to convert implied state into implicit state.");
         assert!(self.state.as_ref().unwrap().states.len() == 1, "StateMap *must* only have a single state defined, need to expand into a sequence first.");
 
+        let state = &self.state.as_ref().unwrap().states[0];
+        let loop_condition_index = state.loop_condition_index();
         match &self.trigger {
             TriggerType::Key(key) => {
                 match key {
                     Key::Scancode(index) => {
+                        if let StateType::Analog(percent) = state.kind {
+                            return kll_core::TriggerCondition::AnalogDistance {
+                                reserved: 0,
+                                index: *index as u16,
+                                val: percent as i16,
+                            };
+                        }
                         kll_core::TriggerCondition::Switch {
                             state: self.state.as_ref().unwrap().states[0].kind.phro(),
                             index: *index as u16,
-                            loop_condition_index: 0, // TODO
+                            loop_condition_index,
                         }
                     }
                     // NOTE: Only Scancodes are valid here
@@ -563,7 +685,7 @@ impl<'a> Trigger<'a> {
                 };
                 kll_core::TriggerCondition::Layer {
                     state: LayerState::from_layer(mode.runtime_state(), state),
-                    loop_condition_index: 0,
+                    loop_condition_index,
                     layer: single_layer(indices),
                 }
             }
@@ -572,7 +694,7 @@ impl<'a> Trigger<'a> {
                 /*
                 kll_core::TriggerCondition::HidLed {
                     state: kll_core::trigger::Aodo::Activate, // TODO compute
-                    loop_condition_index: 0,                  // TODO
+                    loop_condition_index,                  // TODO
                     index: 0,                                 // TODO
                 }
                 */
@@ -581,7 +703,7 @@ impl<'a> Trigger<'a> {
                 kll_core::TriggerCondition::Rotation {
                     index: u8::try_from(*index).expect("rotation index exceeds 255"),
                     position: i8::try_from(*position).expect("rotation position exceeds 127"),
-                    loop_condition_index: 0,
+                    loop_condition_index,
                 }
             }
             TriggerType::Generic((_bank, _index, _param)) => {
@@ -595,7 +717,7 @@ impl<'a> Trigger<'a> {
                 kll_core::TriggerCondition::Animation {
                     state: kll_core::trigger::Dro::Done, // TODO compute
                     index: 0,                            // TODO
-                    loop_condition_index: 0,             // TODO
+                    loop_condition_index,             // TODO
                 }
                 */
             }
@@ -616,12 +738,70 @@ impl<'a> fmt::Display for Trigger<'a> {
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub struct State {
     pub kind: StateType,
-    pub time: Option<usize>,
+    pub time: Option<ScheduleTime>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+pub enum ScheduleTime {
+    Ticks(u32),
+    Microseconds(u64),
+    Variable(String),
+    #[doc(hidden)]
+    TableIndex(u16),
+}
+
+impl FromStr for ScheduleTime {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Error> {
+        if let Ok(ticks) = value.parse() {
+            return Ok(Self::Ticks(ticks));
+        }
+        for (suffix, scale) in [("us", 1), ("ms", 1_000), ("s", 1_000_000)] {
+            if let Some(number) = value.strip_suffix(suffix) {
+                if let Ok(amount) = number.parse::<u64>() {
+                    return amount
+                        .checked_mul(scale)
+                        .map(Self::Microseconds)
+                        .ok_or_else(|| Error::UnknownMatch { s: value.into() });
+                }
+            }
+        }
+        if value
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_alphabetic() || first == '_')
+            && value.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+        {
+            return Ok(Self::Variable(value.into()));
+        }
+        Err(Error::UnknownMatch { s: value.into() })
+    }
+}
+
+impl fmt::Display for ScheduleTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ticks(value) => write!(f, "{value}"),
+            Self::Microseconds(value) => write!(f, "{value}us"),
+            Self::Variable(value) => f.write_str(value),
+            Self::TableIndex(index) => write!(f, "{index}"),
+        }
+    }
+}
+
+impl State {
+    fn loop_condition_index(&self) -> u16 {
+        match self.time {
+            Some(ScheduleTime::TableIndex(index)) => index,
+            _ => 0,
+        }
+    }
 }
 
 impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(time) = self.time {
+        if let Some(time) = &self.time {
             write!(f, "{}:{}", self.kind, time)
         } else {
             write!(f, "{}", self.kind)
@@ -646,8 +826,8 @@ impl StateMap {
                 kind: StateType::from_str(k)?,
                 time: None,
             };
-            if let Ok(v) = v.parse::<usize>() {
-                state.time = Some(v);
+            if !v.is_empty() {
+                state.time = Some(v.parse()?);
             }
             states.push(state);
         }
@@ -680,6 +860,7 @@ pub enum StateType {
     UniquePress,   // (UP)
     UniqueRelease, // (UR)
     Analog(usize), // 0-100
+    Variable(String),
 
     // Other
     Activate,   // (A)
@@ -732,9 +913,19 @@ impl FromStr for StateType {
             "On" => Self::On,
             "D" => Self::Deactivate,
             "Off" => Self::Off,
-            _ => {
-                return Err(Error::UnknownMatch { s: s.to_string() });
+            value if value.parse::<usize>().is_ok_and(|percent| percent <= 100) => {
+                Self::Analog(value.parse().unwrap())
             }
+            value
+                if value
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                    && value.chars().all(|ch| ch.is_alphanumeric() || ch == '_') =>
+            {
+                Self::Variable(value.into())
+            }
+            _ => return Err(Error::UnknownMatch { s: s.to_string() }),
         })
     }
 }
@@ -750,6 +941,7 @@ impl fmt::Display for StateType {
             Self::UniquePress => write!(f, "UP"),
             Self::UniqueRelease => write!(f, "UR"),
             Self::Analog(v) => write!(f, "{}", v),
+            Self::Variable(name) => f.write_str(name),
 
             // Other
             Self::Activate => write!(f, "A"),
@@ -857,6 +1049,7 @@ impl<'a> Action<'a> {
 
         use kll_core::{hid, kll_hid, Capability};
 
+        let loop_condition_index = self.state.as_ref().unwrap().states[0].loop_condition_index();
         let capability_state = || {
             self.state.as_ref().unwrap().states[0]
                 .kind
@@ -871,7 +1064,6 @@ impl<'a> Action<'a> {
                         .and_then(|usage| u16::try_from(usage).ok())
                         .unwrap_or_else(|| panic!("{key:?} is not a USB HID usage"))
                 };
-                let loop_condition_index = 0;
                 match key {
                     Key::Usb(_) | Key::Char(_) => Capability::HidKeyboard {
                         state,
@@ -899,7 +1091,7 @@ impl<'a> Action<'a> {
             }
             ResultType::Layer((mode, indices)) => Capability::LayerState {
                 state: capability_state(),
-                loop_condition_index: 0,
+                loop_condition_index,
                 layer: single_layer(indices),
                 layer_state: mode.runtime_state(),
             },
@@ -908,7 +1100,6 @@ impl<'a> Action<'a> {
             }
             ResultType::Capability((capability, _)) => {
                 let state = capability_state();
-                let loop_condition_index = 0;
                 match (capability.function, capability.args.as_slice()) {
                     ("flashMode", []) => Capability::McuFlashMode {
                         state,
@@ -1023,7 +1214,7 @@ impl<'a> Action<'a> {
             }
             ResultType::NOP => kll_core::Capability::NoOp {
                 state: kll_core::CapabilityState::None,
-                loop_condition_index: 0,
+                loop_condition_index,
             },
             _ => {
                 panic!("Incomplete {:?}", self.result);

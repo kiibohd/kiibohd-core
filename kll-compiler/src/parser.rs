@@ -249,6 +249,7 @@ impl KLLParser {
         ))
     }
     fn trigger(input: Node) -> Result<Trigger> {
+        let original = input.clone();
         Ok(match_nodes!(input.into_children();
             [trigger_type(trigger)] => Trigger {
                 trigger,
@@ -256,7 +257,7 @@ impl KLLParser {
             },
             [trigger_type(trigger), kvmap(args)] => Trigger {
                 trigger,
-                state: Some(StateMap::from_map(args).unwrap()), // XXX Handle error
+                state: Some(StateMap::from_map(args).map_err(|error| original.error(format!("{error:?}")))?),
             },
         ))
     }
@@ -278,6 +279,7 @@ impl KLLParser {
         ))
     }
     fn result(input: Node) -> Result<Action> {
+        let original = input.clone();
         Ok(match_nodes!(input.into_children();
             [result_type(result)] => Action {
                 result,
@@ -285,7 +287,7 @@ impl KLLParser {
             },
             [result_type(result), kvmap(args)] => Action {
                 result,
-                state: Some(StateMap::from_map(args).unwrap()), // XXX Handle error
+                state: Some(StateMap::from_map(args).map_err(|error| original.error(format!("{error:?}")))?),
             },
         ))
     }

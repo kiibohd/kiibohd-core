@@ -231,8 +231,41 @@ fn layer_lookup_simple() {
 
 #[test]
 fn generate_binary() {
-    // todo needs an offset table for the firmware to know where the pointers
-    // are
+    let source = include_str!("../../../examples/kllcoretest.kll");
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::new(&mut layers, &mut layouts);
+    let mut image = Vec::new();
+    data.write_binary(&mut image).unwrap();
+    assert_eq!(&image[..8], b"KLLB\x01\x00\x00\x00");
+    let read = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize;
+    let expected_mapping: Vec<_> = data
+        .trigger_result_map
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let expected_timing: Vec<_> = data
+        .loop_condition_lookup
+        .iter()
+        .flat_map(|ticks| ticks.to_le_bytes())
+        .collect();
+    let sections = [
+        &data.trigger_guides,
+        &data.result_guides,
+        &expected_mapping,
+        &data.raw_layer_lookup,
+        &expected_timing,
+    ];
+    let mut next_offset = 48usize;
+    for (index, section) in sections.into_iter().enumerate() {
+        let offset = read(8 + index * 8);
+        let length = read(12 + index * 8);
+        assert_eq!(offset, next_offset.next_multiple_of(4));
+        assert!(image[next_offset..offset].iter().all(|byte| *byte == 0));
+        assert_eq!(&image[offset..offset + length], section);
+        next_offset = offset + length;
+    }
+    assert_eq!(next_offset, image.len());
 }
 
 #[test]
@@ -599,4 +632,123 @@ fn emits_and_votes_on_factory_rotation_positions() {
             matches
         );
     }
+}
+
+#[test]
+fn lowers_recursive_thresholds_and_deduplicates_rounded_scan_times() {
+    use kll_core::{trigger::Phro, TriggerCondition, TriggerEvent, Vote};
+    let source = "KLLScanTickUs = 10000;\nKLLAnalogFullScale = 2048;\nThreshold = BaseThreshold;\nBaseThreshold = 80;\nDelay = 33ms;\nS1(Threshold) : U\"A\"(P:Delay);\nS2(H:40ms) : U\"B\"(P:33ms);\nS3(P:1us) : U\"C\"(P);\n";
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    assert_eq!(&data.loop_condition_lookup, &[0, 4, 1]);
+    let lookup = kll_core::layout::LayerLookup::<8>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, 0);
+    runtime
+        .process_trigger::<8>(TriggerEvent::AnalogDistance {
+            index: 1,
+            val: 1638,
+        })
+        .unwrap();
+    assert!(runtime.finalize_triggers::<8>().is_empty());
+    runtime
+        .process_trigger::<8>(TriggerEvent::AnalogDistance {
+            index: 1,
+            val: 1639,
+        })
+        .unwrap();
+    for _ in 0..4 {
+        assert!(runtime.finalize_triggers::<8>().is_empty());
+        runtime.increment_time();
+    }
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[kll_core::CapabilityRun::HidKeyboard {
+            state: kll_core::CapabilityEvent::Initial,
+            id: kll_core::kll_hid::Keyboard::A,
+        }]
+    );
+    let condition = TriggerCondition::Switch {
+        state: Phro::Hold,
+        index: 2,
+        loop_condition_index: 1,
+    };
+    let hold = |last_state| TriggerEvent::Switch {
+        state: Phro::Hold,
+        index: 2,
+        last_state,
+    };
+    assert!(matches!(
+        condition.evaluate(hold(3), &data.loop_condition_lookup),
+        Vote::Insufficient
+    ));
+    assert!(matches!(
+        condition.evaluate(hold(4), &data.loop_condition_lookup),
+        Vote::Positive
+    ));
+}
+
+#[test]
+fn rejects_cyclic_or_missing_schedule_variables_and_unconfigured_durations() {
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    for (source, expected) in [
+        (
+            "Alpha = Beta;\nBeta = Alpha;\nS1(Alpha) : U\"A\"(P);\n",
+            "cyclic",
+        ),
+        ("S1(Missing) : U\"A\"(P);\n", "unknown"),
+        ("S1(P:33ms) : U\"A\"(P);\n", "KLLScanTickUs"),
+    ] {
+        let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+        let error = KllCoreData::try_new(&mut layers, &mut layouts).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn delayed_result_combos_start_on_separate_scans_across_counter_wrap() {
+    use kll_core::{
+        kll_hid::Keyboard, trigger::Phro, CapabilityEvent, CapabilityRun, TriggerEvent,
+    };
+    let source = "S1(P) : U\"A\"(P), U\"B\"(P:1);\n";
+    let mut layers = [KllFile::from_str(source).unwrap().into_struct()];
+    let mut layouts = Layouts::from_dir(PathBuf::from("layouts"));
+    let data = KllCoreData::try_new(&mut layers, &mut layouts).unwrap();
+    let lookup = kll_core::layout::LayerLookup::<8>::new(
+        &data.raw_layer_lookup,
+        &data.trigger_guides,
+        &data.result_guides,
+        &data.trigger_result_map,
+        &data.loop_condition_lookup,
+    );
+    let mut runtime = kll_core::layout::LayerState::<8, 8, 2, 2, 8, 8, 8>::new(lookup, u32::MAX);
+    runtime
+        .process_trigger::<8>(TriggerEvent::Switch {
+            index: 1,
+            state: Phro::Press,
+            last_state: 0,
+        })
+        .unwrap();
+    let pressed = |id| CapabilityRun::HidKeyboard {
+        state: CapabilityEvent::Initial,
+        id,
+    };
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[pressed(Keyboard::A)]
+    );
+    assert!(runtime.finalize_triggers::<8>().is_empty());
+    runtime.increment_time();
+    assert!(runtime.finalize_triggers::<8>().is_empty());
+    runtime.increment_time();
+    assert_eq!(
+        runtime.finalize_triggers::<8>().as_slice(),
+        &[pressed(Keyboard::B)]
+    );
 }

@@ -394,7 +394,7 @@ impl<'a> KllGroups<'a> {
 
     pub fn config(&self) -> KllState<'a> {
         let mut configs = self.config.iter();
-        let mut config = configs.next().unwrap().clone();
+        let mut config = configs.next().cloned().unwrap_or_default();
         for c in configs {
             config.merge(c);
         }

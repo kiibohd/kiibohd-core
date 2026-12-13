@@ -584,7 +584,10 @@ impl<
             } = status
             {
                 // Time offset, used to compare against the timing conditions
-                let time_offset = self.time_instance - *time_instance;
+                if *time_instance == self.time_instance.wrapping_add(1) {
+                    continue;
+                }
+                let time_offset = self.time_instance.wrapping_sub(*time_instance);
 
                 // Lookup ResultGuide
                 if let Some(result_guide) = self.layer_lookup.result_guide(*guide, *offset) {
@@ -622,29 +625,16 @@ impl<
                         }
                     }
 
-                    // Update status position
-                    // Check to see if the time_instance is 0, so we can set it
-                    if *offset == 0 && completed_cond != combo_len {
-                        *status = StateStatus::ResultPos {
-                            time_instance: self.time_instance,
-                            event: *event,
-                            offset: *offset,
-                        };
-                    } else {
-                        // Only increment combo if combo has been fully executed/processed
-                        if completed_cond == combo_len {
-                            if let Some(next_pos) =
-                                self.layer_lookup.next_result_combo(*guide, *offset)
-                            {
-                                *status = StateStatus::ResultPos {
-                                    time_instance: 0, // Set to 0, indicates new combo
-                                    event: *event,
-                                    offset: next_pos,
-                                };
-                            } else {
-                                // No more combos, remove entry
-                                *status = StateStatus::Done;
-                            }
+                    if completed_cond == combo_len {
+                        if let Some(next_pos) = self.layer_lookup.next_result_combo(*guide, *offset)
+                        {
+                            *status = StateStatus::ResultPos {
+                                time_instance: self.time_instance.wrapping_add(1),
+                                event: *event,
+                                offset: next_pos,
+                            };
+                        } else {
+                            *status = StateStatus::Done;
                         }
                     }
                 }
