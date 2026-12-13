@@ -9,7 +9,11 @@
 
 #![no_std]
 
+pub mod adaptive;
 pub mod lookup;
+pub mod pipeline;
+#[cfg(test)]
+mod pipeline_test;
 mod test;
 
 // ----- Crates -----
