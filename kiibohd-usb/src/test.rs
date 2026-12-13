@@ -51,7 +51,7 @@ fn test_keyboard_nkro_descriptor() {
         0x29, 0xE7, //   Usage Maximum (0xE7)
         0x95, 0xE8, //   Report Count (232)
         0x81, 0x02, //   Input
-        //               (Data,Array,Abs,No Wrap,Linear,Preferred State,No Null Position)
+        //               (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
         0xC0, // End Collection
     ];
     //libc_print::libc_println!("NKRO: {:02X?}", KeyboardNkroReport::desc());

@@ -804,8 +804,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid"
 version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c64029483e469c727a1808fa1b786be849d1ecaae923c11258025571b05df7c"
+source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
 dependencies = [
  "defmt 1.2.0",
  "usb-device",
@@ -815,8 +814,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid-descriptors"
 version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd466c5ed272b360a4866bac7d999bb68f061cad12abe6af381fc46e012a17c9"
+source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
 dependencies = [
  "bitfield",
 ]
@@ -824,8 +822,7 @@ dependencies = [
 [[package]]
 name = "usbd-hid-macros"
 version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53d261df1b7cc908e93e3f66aeb65bd2fc7fcfb3751196478e5266d251984eea"
+source = "git+https://github.com/haata/usbd-hid?rev=5a16a36a82e698d1cee20f82317837a9155d5f56#5a16a36a82e698d1cee20f82317837a9155d5f56"
 dependencies = [
  "byteorder",
  "log",
