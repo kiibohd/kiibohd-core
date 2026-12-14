@@ -515,10 +515,8 @@ impl KeyPipeline {
                     switch_id: self.switch_id,
                 });
             }
-        } else if next_pressed && self.physical_pressed {
-            if travel.raw() > self.stroke_peak {
-                self.stroke_peak = travel.raw();
-            }
+        } else if next_pressed && self.physical_pressed && travel.raw() > self.stroke_peak {
+            self.stroke_peak = travel.raw();
         }
 
         // 4. Process analog depth crossings & depth holds in deterministic order.
