@@ -175,11 +175,12 @@ impl AdaptiveKeyEstimator {
             let abs_err = peak_travel.abs_diff(self.stats.mean_peak);
             // Fixed-point EWMA with alpha = 1/16 for smooth, bounded adaptation.
             let delta = peak_travel as i32 - self.stats.mean_peak as i32;
-            self.stats.mean_peak =
-                (self.stats.mean_peak as i32 + delta / 16).clamp(0, KLL_ANALOG_FULL_SCALE as i32) as u16;
+            self.stats.mean_peak = (self.stats.mean_peak as i32 + delta / 16)
+                .clamp(0, KLL_ANALOG_FULL_SCALE as i32) as u16;
             let dev_delta = abs_err as i32 - self.stats.mean_abs_dev as i32;
-            self.stats.mean_abs_dev =
-                (self.stats.mean_abs_dev as i32 + dev_delta / 16).clamp(0, KLL_ANALOG_FULL_SCALE as i32) as u16;
+            self.stats.mean_abs_dev = (self.stats.mean_abs_dev as i32 + dev_delta / 16)
+                .clamp(0, KLL_ANALOG_FULL_SCALE as i32)
+                as u16;
             if peak_travel < self.stats.min_peak {
                 self.stats.min_peak = peak_travel;
             }

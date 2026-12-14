@@ -182,8 +182,13 @@ pub enum AnalogBinding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum PhysicalTransition {
-    Pressed { switch_id: u16 },
-    Released { switch_id: u16, peak: NormalizedTravel },
+    Pressed {
+        switch_id: u16,
+    },
+    Released {
+        switch_id: u16,
+        peak: NormalizedTravel,
+    },
 }
 
 /// Unified pipeline event emitted for a single key scan.
@@ -297,11 +302,7 @@ pub struct KeyPipeline {
 }
 
 impl KeyPipeline {
-    pub fn new(
-        switch_id: u16,
-        mode: SensorMode,
-        default_thresholds: ActuationThresholds,
-    ) -> Self {
+    pub fn new(switch_id: u16, mode: SensorMode, default_thresholds: ActuationThresholds) -> Self {
         Self {
             switch_id,
             sense: SenseData::new(
