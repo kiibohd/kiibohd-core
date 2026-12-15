@@ -19,11 +19,11 @@ use core::sync::atomic::{AtomicU32, Ordering};
 pub const AUDIO_BLOCK_SAMPLES: usize = 256;
 
 /// Live diagnostic counter tracking completed DACC PDC buffers (observable over SWD / HID-IO).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static DACC_BLOCKS_SENT: AtomicU32 = AtomicU32::new(0);
 
 /// Live diagnostic counter tracking DACC PDC underrun events.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static DACC_UNDERRUNS: AtomicU32 = AtomicU32::new(0);
 
 /// Double-buffered SAM4S DACC PDC driver.
