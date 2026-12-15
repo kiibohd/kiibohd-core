@@ -98,6 +98,95 @@ impl PixelFormat {
     }
 }
 
+/// Native RGB backlight color depth advertised for displays with a per-frame
+/// backlight (such as the Infinity ErgoDox ST7565R LCD's 3x16-bit FTM0 PWM).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum BacklightColorDepth {
+    /// No separate RGB backlight channel.
+    None = 0,
+    /// 24-bit RGB (3 x 8-bit channels).
+    Rgb8 = 24,
+    /// 48-bit RGB (3 x 16-bit channels, e.g. Infinity ErgoDox FTM0_C0V..C2V PWM).
+    Rgb16 = 48,
+}
+
+/// Optional per-frame RGB backlight color payload tag appended to `0x0073 MoviePresent`.
+///
+/// Leaving the trailer omitted keeps the previous backlight color and remains
+/// 100% wire-compatible with 5-byte `MoviePresent` packets.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum BacklightColorFormat {
+    /// Single 24-bit RGB color (`[r, g, b]`), expanded to 16-bit PWM via `c * 257`.
+    Rgb8 = 1,
+    /// Single 48-bit RGB color (`[r_lo, r_hi, g_lo, g_hi, b_lo, b_hi]`, native FTM0 PWM).
+    Rgb16 = 2,
+    /// Independent left + right 24-bit RGB colors (6 bytes) for dual-half LCDs.
+    DualRgb8 = 3,
+    /// Independent left + right 48-bit RGB colors (12 bytes) for dual-half LCDs.
+    DualRgb16 = 4,
+}
+
+impl BacklightColorFormat {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Rgb8),
+            2 => Some(Self::Rgb16),
+            3 => Some(Self::DualRgb8),
+            4 => Some(Self::DualRgb16),
+            _ => None,
+        }
+    }
+}
+
+/// Native 48-bit (3 x 16-bit) RGB backlight color matching Infinity ErgoDox's
+/// `FTM0_C0V` (Red), `FTM0_C1V` (Green), and `FTM0_C2V` (Blue) hardware PWM channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct LcdBacklightColor {
+    pub r: u16,
+    pub g: u16,
+    pub b: u16,
+}
+
+impl LcdBacklightColor {
+    pub const BLACK: Self = Self { r: 0, g: 0, b: 0 };
+
+    pub const fn new(r: u16, g: u16, b: u16) -> Self {
+        Self { r, g, b }
+    }
+
+    /// Expand a 24-bit RGB8 color into full-range 48-bit RGB16 (`0x00 -> 0x0000`, `0xFF -> 0xFFFF`).
+    pub const fn from_rgb8(r: u8, g: u8, b: u8) -> Self {
+        Self {
+            r: (r as u16) * 257,
+            g: (g as u16) * 257,
+            b: (b as u16) * 257,
+        }
+    }
+
+    /// Convert back to 24-bit RGB8 (top 8 bits per channel).
+    pub const fn to_rgb8(self) -> [u8; 3] {
+        [
+            (self.r >> 8) as u8,
+            (self.g >> 8) as u8,
+            (self.b >> 8) as u8,
+        ]
+    }
+
+    /// Scale all three 16-bit channels by an 8-bit session brightness cap (`0..=255`).
+    pub const fn scale_u8(self, cap: u8) -> Self {
+        Self {
+            r: (((self.r as u32) * (cap as u32) + 127) / 255) as u16,
+            g: (((self.g as u32) * (cap as u32) + 127) / 255) as u16,
+            b: (((self.b as u32) * (cap as u32) + 127) / 255) as u16,
+        }
+    }
+}
+
 /// Static capabilities advertised by a backlit or LCD-equipped board via `0x0070`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -110,6 +199,7 @@ pub struct MovieCapabilities {
     pub max_chunk_bytes: u8,
     pub grid_cols: u8,
     pub grid_rows: u8,
+    pub backlight_color_depth: BacklightColorDepth,
 }
 
 /// Supported Input Club and Hexgears keyboard movie targets.
@@ -141,6 +231,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 22,
                 grid_rows: 6,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::KeystoneTkl => MovieCapabilities {
                 topology: BacklightTopology::RgbMatrix,
@@ -150,6 +241,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 18,
                 grid_rows: 6,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::Kira => MovieCapabilities {
                 topology: BacklightTopology::RgbMatrix,
@@ -159,6 +251,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 19,
                 grid_rows: 6,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::HexgearsGemini => MovieCapabilities {
                 topology: BacklightTopology::RgbMatrix,
@@ -168,6 +261,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 17,
                 grid_rows: 6,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::KType => MovieCapabilities {
                 topology: BacklightTopology::RgbMatrix,
@@ -177,6 +271,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 17,
                 grid_rows: 6,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::WhiteFox => MovieCapabilities {
                 topology: BacklightTopology::MonoMatrix,
@@ -186,6 +281,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 16,
                 grid_rows: 5,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::Infinity60Led => MovieCapabilities {
                 topology: BacklightTopology::MonoMatrix,
@@ -195,6 +291,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 15,
                 grid_rows: 5,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::InfinityErgoDoxBacklight => MovieCapabilities {
                 topology: BacklightTopology::MonoMatrix,
@@ -204,6 +301,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 9,
                 grid_rows: 5,
+                backlight_color_depth: BacklightColorDepth::None,
             },
             Self::InfinityErgoDoxLcd => MovieCapabilities {
                 topology: BacklightTopology::MonoLcd,
@@ -213,6 +311,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 128,
                 grid_rows: 32,
+                backlight_color_depth: BacklightColorDepth::Rgb16,
             },
             Self::InfinityErgoDoxLcdDual => MovieCapabilities {
                 topology: BacklightTopology::MonoLcd,
@@ -222,6 +321,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 255, // logical dual-half canvas (256x32)
                 grid_rows: 32,
+                backlight_color_depth: BacklightColorDepth::Rgb16,
             },
             Self::InfinityErgoDoxLcdBacklight => MovieCapabilities {
                 topology: BacklightTopology::ZoneRgb,
@@ -231,6 +331,7 @@ impl KeyboardMovieTarget {
                 max_chunk_bytes: MAX_CHUNK_BYTES as u8,
                 grid_cols: 1,
                 grid_rows: 1,
+                backlight_color_depth: BacklightColorDepth::Rgb16,
             },
         }
     }
@@ -355,7 +456,8 @@ impl<const MAX_PIXELS: usize> MovieCompositor<MAX_PIXELS> {
         reply[4..6].copy_from_slice(&self.caps.pixel_count.to_le_bytes());
         reply[6] = self.caps.max_fps;
         reply[7] = self.caps.max_chunk_bytes;
-        8
+        reply[8] = self.caps.backlight_color_depth as u8;
+        9
     }
 
     fn handle_session(&mut self, payload: &[u8], now_ms: u32, reply: &mut [u8]) -> usize {
@@ -538,6 +640,7 @@ pub struct St7565LcdCompositor<const BYTES: usize = ST7565_HALF_BYTES> {
     pub caps: MovieCapabilities,
     active: bool,
     session_id: u16,
+    brightness_cap: u8,
     timeout_ms: u32,
     last_activity_ms: u32,
     staging_frame_id: Option<u16>,
@@ -545,6 +648,7 @@ pub struct St7565LcdCompositor<const BYTES: usize = ST7565_HALF_BYTES> {
     last_presented_frame_id: Option<u16>,
     staging: [u8; BYTES],
     presented: [u8; BYTES],
+    presented_backlight: [LcdBacklightColor; 2],
     frames_presented: u32,
     chunks_rejected: u32,
 }
@@ -569,6 +673,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
             caps,
             active: false,
             session_id: 0,
+            brightness_cap: 255,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             last_activity_ms: 0,
             staging_frame_id: None,
@@ -576,6 +681,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
             last_presented_frame_id: None,
             staging: [0u8; BYTES],
             presented: [0u8; BYTES],
+            presented_backlight: [LcdBacklightColor::BLACK; 2],
             frames_presented: 0,
             chunks_rejected: 0,
         }
@@ -596,6 +702,96 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
     /// Raw ST7565R GDDRAM framebuffer (`4 pages x width bytes`).
     pub fn framebuffer(&self) -> &[u8; BYTES] {
         &self.presented
+    }
+
+    /// Current atomically presented primary/left LCD RGB backlight color
+    /// (native 48-bit RGB16 matching Infinity ErgoDox `FTM0_C0V..C2V`).
+    pub const fn backlight_color(&self) -> LcdBacklightColor {
+        self.presented_backlight[0]
+    }
+
+    /// Current atomically presented right-half LCD RGB backlight color for
+    /// dual-half split ErgoDox sessions (mirrors primary when single-color updates are used).
+    pub const fn right_backlight_color(&self) -> LcdBacklightColor {
+        self.presented_backlight[1]
+    }
+
+    /// Encode a `0x0073 MoviePresent` payload carrying a per-frame 24-bit RGB8 backlight color.
+    pub fn encode_present_rgb8(sid: u16, frame_id: u16, r: u8, g: u8, b: u8) -> [u8; 9] {
+        let [s0, s1] = sid.to_le_bytes();
+        let [f0, f1] = frame_id.to_le_bytes();
+        [
+            MOVIE_PROTOCOL_VERSION,
+            s0,
+            s1,
+            f0,
+            f1,
+            BacklightColorFormat::Rgb8 as u8,
+            r,
+            g,
+            b,
+        ]
+    }
+
+    /// Encode a `0x0073 MoviePresent` payload carrying a native 48-bit RGB16 backlight color.
+    pub fn encode_present_rgb16(sid: u16, frame_id: u16, color: LcdBacklightColor) -> [u8; 12] {
+        let [s0, s1] = sid.to_le_bytes();
+        let [f0, f1] = frame_id.to_le_bytes();
+        let [r0, r1] = color.r.to_le_bytes();
+        let [g0, g1] = color.g.to_le_bytes();
+        let [b0, b1] = color.b.to_le_bytes();
+        [
+            MOVIE_PROTOCOL_VERSION,
+            s0,
+            s1,
+            f0,
+            f1,
+            BacklightColorFormat::Rgb16 as u8,
+            r0,
+            r1,
+            g0,
+            g1,
+            b0,
+            b1,
+        ]
+    }
+
+    /// Encode a `0x0073 MoviePresent` payload carrying independent left & right 48-bit RGB16
+    /// backlight colors for dual-half Infinity ErgoDox LCD sessions.
+    pub fn encode_present_dual_rgb16(
+        sid: u16,
+        frame_id: u16,
+        left: LcdBacklightColor,
+        right: LcdBacklightColor,
+    ) -> [u8; 18] {
+        let [s0, s1] = sid.to_le_bytes();
+        let [f0, f1] = frame_id.to_le_bytes();
+        let [lr0, lr1] = left.r.to_le_bytes();
+        let [lg0, lg1] = left.g.to_le_bytes();
+        let [lb0, lb1] = left.b.to_le_bytes();
+        let [rr0, rr1] = right.r.to_le_bytes();
+        let [rg0, rg1] = right.g.to_le_bytes();
+        let [rb0, rb1] = right.b.to_le_bytes();
+        [
+            MOVIE_PROTOCOL_VERSION,
+            s0,
+            s1,
+            f0,
+            f1,
+            BacklightColorFormat::DualRgb16 as u8,
+            lr0,
+            lr1,
+            lg0,
+            lg1,
+            lb0,
+            lb1,
+            rr0,
+            rr1,
+            rg0,
+            rg1,
+            rb0,
+            rb1,
+        ]
     }
 
     /// Return one horizontal ST7565R page (`page` in `0..4`, width `BYTES / 4`).
@@ -634,10 +830,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
 
     pub fn tick(&mut self, now_ms: u32) -> bool {
         if self.active && now_ms.wrapping_sub(self.last_activity_ms) >= self.timeout_ms {
-            self.active = false;
-            self.staging_frame_id = None;
-            self.staged_bytes = 0;
-            self.last_presented_frame_id = None;
+            self.on_suspend_or_dfu();
             return true;
         }
         false
@@ -648,6 +841,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
         self.staging_frame_id = None;
         self.staged_bytes = 0;
         self.last_presented_frame_id = None;
+        self.presented_backlight = [LcdBacklightColor::BLACK; 2];
     }
 
     /// Dispatch a movie HID-IO command (`0x0070..=0x0073`) for an ST7565R LCD target.
@@ -681,6 +875,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
                             DEFAULT_TIMEOUT_MS
                         };
                         self.timeout_ms = req_timeout.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+                        self.brightness_cap = payload.get(4).copied().unwrap_or(255);
                         self.session_id = self.session_id.wrapping_add(1).max(1);
                         self.active = true;
                         self.last_activity_ms = now_ms;
@@ -689,6 +884,7 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
                         self.last_presented_frame_id = None;
                         self.staging = [0u8; BYTES];
                         self.presented = [0u8; BYTES];
+                        self.presented_backlight = [LcdBacklightColor::BLACK; 2];
                         reply[0] = MovieStatus::Ok as u8;
                         reply[1..3].copy_from_slice(&self.session_id.to_le_bytes());
                         3
@@ -774,8 +970,75 @@ impl<const BYTES: usize> St7565LcdCompositor<BYTES> {
                     reply[0] = MovieStatus::InvalidParameter as u8;
                     return 1;
                 }
+                // Optional trailing per-frame RGB backlight color (`Rgb8`, `Rgb16`, `DualRgb8`, `DualRgb16`).
+                let next_backlight = if payload.len() > 5 {
+                    let Some(fmt) = BacklightColorFormat::from_u8(payload[5]) else {
+                        reply[0] = MovieStatus::InvalidParameter as u8;
+                        return 1;
+                    };
+                    let color_bytes = &payload[6..];
+                    match fmt {
+                        BacklightColorFormat::Rgb8 if color_bytes.len() >= 3 => {
+                            let c = LcdBacklightColor::from_rgb8(
+                                color_bytes[0],
+                                color_bytes[1],
+                                color_bytes[2],
+                            )
+                            .scale_u8(self.brightness_cap);
+                            Some([c, c])
+                        }
+                        BacklightColorFormat::Rgb16 if color_bytes.len() >= 6 => {
+                            let c = LcdBacklightColor::new(
+                                u16::from_le_bytes([color_bytes[0], color_bytes[1]]),
+                                u16::from_le_bytes([color_bytes[2], color_bytes[3]]),
+                                u16::from_le_bytes([color_bytes[4], color_bytes[5]]),
+                            )
+                            .scale_u8(self.brightness_cap);
+                            Some([c, c])
+                        }
+                        BacklightColorFormat::DualRgb8 if color_bytes.len() >= 6 => {
+                            let left = LcdBacklightColor::from_rgb8(
+                                color_bytes[0],
+                                color_bytes[1],
+                                color_bytes[2],
+                            )
+                            .scale_u8(self.brightness_cap);
+                            let right = LcdBacklightColor::from_rgb8(
+                                color_bytes[3],
+                                color_bytes[4],
+                                color_bytes[5],
+                            )
+                            .scale_u8(self.brightness_cap);
+                            Some([left, right])
+                        }
+                        BacklightColorFormat::DualRgb16 if color_bytes.len() >= 12 => {
+                            let left = LcdBacklightColor::new(
+                                u16::from_le_bytes([color_bytes[0], color_bytes[1]]),
+                                u16::from_le_bytes([color_bytes[2], color_bytes[3]]),
+                                u16::from_le_bytes([color_bytes[4], color_bytes[5]]),
+                            )
+                            .scale_u8(self.brightness_cap);
+                            let right = LcdBacklightColor::new(
+                                u16::from_le_bytes([color_bytes[6], color_bytes[7]]),
+                                u16::from_le_bytes([color_bytes[8], color_bytes[9]]),
+                                u16::from_le_bytes([color_bytes[10], color_bytes[11]]),
+                            )
+                            .scale_u8(self.brightness_cap);
+                            Some([left, right])
+                        }
+                        _ => {
+                            reply[0] = MovieStatus::InvalidParameter as u8;
+                            return 1;
+                        }
+                    }
+                } else {
+                    None
+                };
                 if self.last_presented_frame_id != Some(frame_id) {
                     self.presented = self.staging;
+                    if let Some(colors) = next_backlight {
+                        self.presented_backlight = colors;
+                    }
                     self.last_presented_frame_id = Some(frame_id);
                     self.frames_presented = self.frames_presented.saturating_add(1);
                 }
@@ -841,8 +1104,9 @@ mod tests {
 
         assert_eq!(
             comp.handle(cmd_id::MOVIE_CAPABILITIES, &[1], 0, &mut reply),
-            8
+            9
         );
+        assert_eq!(reply[8], BacklightColorDepth::None as u8);
         assert_eq!(reply[0], MovieStatus::Ok as u8);
         assert_eq!(u16::from_le_bytes([reply[4], reply[5]]), 94);
 
@@ -1014,5 +1278,142 @@ mod tests {
         assert_eq!(dual.page(0).unwrap().len(), 256);
         assert!(lcd.tick(600));
         assert!(!lcd.is_active());
+    }
+
+    #[test]
+    fn infinity_ergodox_lcd_updates_rgb8_and_rgb16_backlight_atomically_per_frame() {
+        let mut lcd = St7565LcdCompositor::infinity_ergodox_half();
+        let mut reply = [0u8; 16];
+
+        // Start session at full brightness
+        lcd.handle(
+            cmd_id::MOVIE_SESSION,
+            &[1, session_subcmd::START, 0xF4, 0x01, 255],
+            0,
+            &mut reply,
+        );
+        let sid = u16::from_le_bytes([reply[1], reply[2]]);
+        assert_eq!(lcd.backlight_color(), LcdBacklightColor::BLACK);
+
+        // Frame 1 with 24-bit RGB8 backlight color (cyan: R=0, G=128, B=255)
+        let chunk1 = [
+            1,
+            sid as u8,
+            (sid >> 8) as u8,
+            1,
+            0,
+            0,
+            0,
+            2,
+            PixelFormat::Mono1BitPage as u8,
+            0xAA,
+            0x55,
+        ];
+        lcd.handle(cmd_id::MOVIE_CHUNK, &chunk1, 10, &mut reply);
+        assert_eq!(reply[0], MovieStatus::Ok as u8);
+        let pres1 =
+            St7565LcdCompositor::<ST7565_HALF_BYTES>::encode_present_rgb8(sid, 1, 0, 128, 255);
+        lcd.handle(cmd_id::MOVIE_PRESENT, &pres1, 20, &mut reply);
+        assert_eq!(reply[0], MovieStatus::Ok as u8);
+        assert_eq!(
+            lcd.backlight_color(),
+            LcdBacklightColor::from_rgb8(0, 128, 255)
+        );
+        assert_eq!(lcd.backlight_color().to_rgb8(), [0, 128, 255]);
+
+        // Frame 2 with native 48-bit RGB16 FTM0 PWM values (0x0FFF, 0x1444, 0x0032)
+        let chunk2 = [
+            1,
+            sid as u8,
+            (sid >> 8) as u8,
+            2,
+            0,
+            0,
+            0,
+            1,
+            PixelFormat::Mono1BitPage as u8,
+            0xFF,
+        ];
+        lcd.handle(cmd_id::MOVIE_CHUNK, &chunk2, 30, &mut reply);
+        let ftm = LcdBacklightColor::new(0x0FFF, 0x1444, 0x0032);
+        let pres2 = St7565LcdCompositor::<ST7565_HALF_BYTES>::encode_present_rgb16(sid, 2, ftm);
+        lcd.handle(cmd_id::MOVIE_PRESENT, &pres2, 40, &mut reply);
+        assert_eq!(reply[0], MovieStatus::Ok as u8);
+        assert_eq!(lcd.backlight_color(), ftm);
+
+        // Dual-half independent left/right RGB16 + DualRgb8 + invalid format error check
+        let mut dual = St7565LcdCompositor::infinity_ergodox_dual();
+        dual.handle(
+            cmd_id::MOVIE_SESSION,
+            &[1, session_subcmd::START, 0xF4, 0x01, 255],
+            0,
+            &mut reply,
+        );
+        let dsid = u16::from_le_bytes([reply[1], reply[2]]);
+        let dchunk = [
+            1,
+            dsid as u8,
+            (dsid >> 8) as u8,
+            1,
+            0,
+            0,
+            0,
+            1,
+            PixelFormat::Mono1BitPage as u8,
+            0xF0,
+        ];
+        dual.handle(cmd_id::MOVIE_CHUNK, &dchunk, 10, &mut reply);
+        let left_c = LcdBacklightColor::new(0xFFFF, 0x0000, 0x2000);
+        let right_c = LcdBacklightColor::new(0x0000, 0x8000, 0xFFFF);
+        let dpres = St7565LcdCompositor::<ST7565_DUAL_BYTES>::encode_present_dual_rgb16(
+            dsid, 1, left_c, right_c,
+        );
+        dual.handle(cmd_id::MOVIE_PRESENT, &dpres, 20, &mut reply);
+        assert_eq!(reply[0], MovieStatus::Ok as u8);
+        assert_eq!(dual.backlight_color(), left_c);
+        assert_eq!(dual.right_backlight_color(), right_c);
+
+        // Frame 2 with DualRgb8
+        let dchunk2 = [
+            1,
+            dsid as u8,
+            (dsid >> 8) as u8,
+            2,
+            0,
+            0,
+            0,
+            1,
+            PixelFormat::Mono1BitPage as u8,
+            0x0F,
+        ];
+        dual.handle(cmd_id::MOVIE_CHUNK, &dchunk2, 25, &mut reply);
+        let dpres2 = [
+            1,
+            dsid as u8,
+            (dsid >> 8) as u8,
+            2,
+            0,
+            BacklightColorFormat::DualRgb8 as u8,
+            255,
+            0,
+            0,
+            0,
+            255,
+            0,
+        ];
+        dual.handle(cmd_id::MOVIE_PRESENT, &dpres2, 30, &mut reply);
+        assert_eq!(reply[0], MovieStatus::Ok as u8);
+        assert_eq!(dual.backlight_color().to_rgb8(), [255, 0, 0]);
+        assert_eq!(dual.right_backlight_color().to_rgb8(), [0, 255, 0]);
+
+        // Bad color format rejected cleanly
+        let bad_pres = [1, dsid as u8, (dsid >> 8) as u8, 2, 0, 99];
+        dual.handle(cmd_id::MOVIE_PRESENT, &bad_pres, 35, &mut reply);
+        assert_eq!(reply[0], MovieStatus::InvalidParameter as u8);
+
+        // Timeout restores backlight to BLACK
+        assert!(dual.tick(600));
+        assert_eq!(dual.backlight_color(), LcdBacklightColor::BLACK);
+        assert_eq!(dual.right_backlight_color(), LcdBacklightColor::BLACK);
     }
 }
