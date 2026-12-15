@@ -1,0 +1,20 @@
+[package]
+name        = "kiibohd-movie"
+version     = "0.1.0"
+authors     = ["Jacob Alexander <haata@kiibohd.com>"]
+license     = "MIT OR Apache-2.0"
+edition     = "2024"
+repository  = "https://github.com/kiibohd/kiibohd-core"
+description = "Reusable no_std HID-IO backlit LED and ST7565R LCD movie compositor for Input Club and Hexgears keyboards"
+keywords    = ["no-std", "led", "lcd", "st7565", "keyboard"]
+categories  = ["embedded", "no-std", "hardware-support"]
+
+[lib]
+name = "kiibohd_movie"
+
+[features]
+default = []
+defmt   = ["dep:defmt"]
+
+[dependencies]
+defmt = { version = "0.3", optional = true }

@@ -3,7 +3,10 @@ resolver = "2"
 members = [
   "is31fl3733",
   "is31fl3743b",
+  "kiibohd-audio",
+  "kiibohd-diagnostics",
   "kiibohd-hall-effect",
+  "kiibohd-movie",
   "kiibohd-hall-effect-keyscanning",
   "kiibohd-hid-io",
   "kiibohd-keyscanning",
