@@ -1,0 +1,20 @@
+[package]
+name        = "kiibohd-diagnostics"
+version     = "0.1.0"
+authors     = ["Jacob Alexander <haata@kiibohd.com>"]
+license     = "MIT OR Apache-2.0"
+edition     = "2021"
+repository  = "https://github.com/kiibohd/kiibohd-core"
+description = "Reusable no_std factory Hall-effect and ISSI LED open/short diagnostics"
+keywords    = ["no-std", "diagnostics", "hall-effect", "issi", "keyboard"]
+categories  = ["embedded", "no-std", "hardware-support"]
+
+[lib]
+name = "kiibohd_diagnostics"
+
+[features]
+default = []
+defmt   = ["dep:defmt"]
+
+[dependencies]
+defmt = { version = "0.3", optional = true }

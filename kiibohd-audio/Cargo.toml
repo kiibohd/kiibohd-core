@@ -1,0 +1,22 @@
+[package]
+name        = "kiibohd-audio"
+version     = "0.1.0"
+authors     = ["Jacob Alexander <haata@kiibohd.com>"]
+license     = "MIT OR Apache-2.0"
+edition     = "2021"
+repository  = "https://github.com/kiibohd/kiibohd-core"
+description = "Fixed-point no_std keyboard audio synthesizer, HID-IO PCM streamer, and SAM4S DACC driver"
+keywords    = ["no-std", "audio", "dacc", "embedded", "keyboard"]
+categories  = ["embedded", "no-std", "hardware-support"]
+
+[lib]
+name = "kiibohd_audio"
+
+[features]
+default    = []
+defmt      = ["dep:defmt"]
+sam4s-dacc = ["dep:atsam4s8b-pac"]
+
+[dependencies]
+atsam4s8b-pac = { version = "0.3", optional = true }
+defmt         = { version = "0.3", optional = true }
